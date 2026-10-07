@@ -8,7 +8,7 @@ d. Detailed Implementation
 
 ---
 
-# AGENTS.md and Honor Code and Peer-Review Pledge
+# AGENTS.md
 
 ## Agent Stipulations
 - follow the latest Compose, Go, Kotlin, Python, Rust, Swift, SwiftUI, and TypeScript language features and their respective latest libraries and SDKs, to prevent the LLM from generating outdated, inefficient, or mixed-language code with legacy patterns.
