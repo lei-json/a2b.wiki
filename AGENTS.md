@@ -41,6 +41,9 @@ execution paths of their assigned modules. We have not concealed any
 violations of the Honor Code.
     
 Signed: James Stierle  Date: October 7th, 2026
+
 Signed: Jason Lei  Date: October 7th, 2026
+
 Signed: Mahima Shah  Date: October 7th, 2026
+
 Signed: William Guo  Date: October 7th, 2026
