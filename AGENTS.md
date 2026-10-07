@@ -32,9 +32,7 @@
 
 We, the undersigned, HAVE received aid from one or more 
 LLMs or automated coding assistants on this submitted work. If we 
-received aid, the specific tools used were (specify models and versions):
-[____________________]. Regardless of assistance, we fully understand 
-and can defend all code and design choices within this submission. We 
+received aid, the specific tools used were Claude Opus 5.5, Gemini 3.1 Pro, Claude Opus 4.6, GPT oss120b, GPT sol 5.6. Regardless of assistance, we fully understand  and can defend all code and design choices within this submission. We 
 further stipulate that we have peer reviewed every file in the submitted
 project code base and confirm that every team member understands the 
 execution paths of their assigned modules. We have not concealed any 
