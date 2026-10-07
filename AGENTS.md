@@ -30,7 +30,7 @@
 
 ## Honor Code and Peer-Review Pledge
 
-We, the undersigned, [ HAVE / HAVE NOT ] received aid from one or more 
+We, the undersigned, HAVE received aid from one or more 
 LLMs or automated coding assistants on this submitted work. If we 
 received aid, the specific tools used were (specify models and versions):
 [____________________]. Regardless of assistance, we fully understand 
