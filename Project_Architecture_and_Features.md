@@ -14,7 +14,7 @@ The whole map lives on the phone, so routing and preset ranking work with no sig
 
 ### Making the map (offline, on team laptops)
 
-We trace each floor by hand in QGIS, a free mapping program, on top of the PNG floorplans. Each hallway becomes a line down its middle. Each room is a dot on the hallway line outside its main door (one dot per room), so a route can end at a room but never pass through one. Stairs, elevators and building-to-building connectors are dots tagged with what they are and which floors they join. Outdoors, the sidewalks around the buildings are imported from OpenStreetMap as a starting point, cleaned up, and joined to every public entrance. Every piece also gets tags for building, floor, who may use it (public, private, service-only) and whether it is step-free.
+We trace each floor by hand in QGIS, a free mapping program, on top of the PNG floorplans. Each hallway becomes a line down its middle. Each room is a dot on the hallway line outside its main door (one dot per room), so a route can end at a room but never pass through one. Stairs, elevators and building-to-building connectors are dots tagged with what they are and which floors they join. Outdoors, the sidewalks are imported from OpenStreetMap as a starting point, cleaned up, and joined to every public entrance. In the MVP the import covers all of North Campus, so any North Campus building can be a destination even where we have no indoor map. Every piece also gets tags for building, floor, who may use it (public, private, service-only) and whether it is step-free.
 
 A small conversion tool on our laptops reads the QGIS layers, lines up all floors and buildings on one shared coordinate grid, and writes a single versioned **map package**. That file is bundled into the app. The skeletal milestone ships a package with only Dow floor 2 and GGBL floor 1; the MVP package adds the rest of BBB, Dow, GGBL and EECS.
 
@@ -253,10 +253,10 @@ Each person owns one base node and one stretch area. Owners write the code and t
 
 | Person | Skeletal and MVP ownership | Stretch ownership | Also responsible for |
 | --- | --- | --- | --- |
-| A — Map lead | VCN-1–3, VCN-4, CX-1 outdoor network, VCN-A1 (BBB, EECS), VCN-5 packaging | TR-2 + TR-3 stop linking | Tracing schedule, floors table, OpenStreetMap import, route test suite data |
+| A — Map lead | VCN-1–3, VCN-4, CX-1 outdoor network, VCN-A1 (BBB, EECS), CX-A2 North Campus building destinations, VCN-5 packaging | TR-2 + TR-3 stop linking | Tracing schedule, floors table, OpenStreetMap import, route test suite data |
 | B — Routing lead | IOPE-1 to IOPE-4, IOPE-A1 step-free routing, IOPE-A2 trip exclusions | MM-1 to MM-5 walk vs. bus | Internal API contracts, cost interface for alternatives, route test suite runner |
 | C — Ranking and context lead | RANK-1, RANK-2, RANK-3/4/6, RANK-5, WX-1–3, NLP-1 to NLP-5 | TR-1 + TR-4 bus feed; PDR-1 to PDR-4 if Stretch Goal 2 starts | Labeled preference store, ranking test fixtures |
-| D — App and guidance lead | App shell, NAV-1 session, IOPE-A3 rerouting, NAV-3 outdoor GPS, NAV-4 leg switching, NAV-2 persistence | CX-A1 MapKit leg, NAV-5 bus ride tracking; LOC features if Stretch Goal 2 starts | Simulated and recorded GPS tracks, failure-injection tests, demo build |
+| D — App and guidance lead | App shell, NAV-1 session, NAV-6 arrival rules, IOPE-A3 rerouting, NAV-3 outdoor GPS, NAV-4 leg switching, NAV-2 persistence | CX-A1 MapKit leg, NAV-5 bus ride tracking; LOC features if Stretch Goal 2 starts | Simulated and recorded GPS tracks, failure-injection tests, demo build |
 
 Context-aware ranking is the project's novel functionality, so it has its own owner (C) from week 1 instead of sharing the routing lead's time. The four people trace floors and clean the sidewalk import together in weeks 2 to 3 and 4 to 7. Stretch goals start only after the MVP acceptance run passes, or earlier for anyone whose MVP work is finished.
 
@@ -269,9 +269,9 @@ Week 1 starts the week of October 12. The skeletal milestone lands at the end of
 | 1 | Tracing conventions (4.2), conversion tool schema and checks, OpenStreetMap import script; site walk to confirm the PNGs are current, which floors connect, and that no destination classrooms are in basements | A\* on a hand-made toy graph; cost interface for alternatives | Preset model (RANK-1); scoring formula on toy routes | App project and shell; session state machine skeleton; one-page screen flow sketch agreed by all four | Conventions signed off; app runs on a phone |
 | 2 | Trace GGBL and Dow (all help); conversion tool alignment and graph build; on-phone package loader (S6) | A\* on the real graph (IOPE-2) | Alternative generation on the toy graph (RANK-2) | Navigation session lifecycle (NAV-1) | First GGBL and Dow package loads in the app |
 | 3 | Finish graph (VCN-1–3); directory and floor levels (VCN-4) | Route metrics and IDs (IOPE-3) | RANK-2 on the real indoor graph (penalty rounds, all-indoor, exclude-stairs) | NAV-1 continued; floorplan canvas route display | Any GGBL or Dow room routes to any other |
-| 4 | Outdoor network around GGBL and Dow (CX-1); start tracing BBB and EECS | Origin/destination resolution (IOPE-1); search and room-picker screens; start instructions (IOPE-4) | Scoring, ranking and fallback (RANK-3/4/6); mostly-outdoor search once CX-1 lands | Rerouting (IOPE-A3) | Ranked options appear for indoor-vs-outdoor test pairs |
-| 5 | Route test suite data; BBB and EECS tracing | Instruction synthesis (IOPE-4); step list screen | Tradeoff explanations (RANK-5); option comparison screen | Manual guidance flow end to end; start GPS tracking on simulated tracks (NAV-3) | All skeletal features built |
-| 6 | Integration and skeletal acceptance | Integration and skeletal acceptance; step-free routing (IOPE-A1) | Integration and skeletal acceptance; weather client (WX-1) | Integration and skeletal acceptance | **Skeletal milestone** |
+| 4 | Outdoor network around GGBL and Dow (CX-1); North Campus path import (CX-A2); start tracing BBB and EECS | Origin/destination resolution (IOPE-1); search and room-picker screens; start instructions (IOPE-4) | Scoring, ranking and fallback (RANK-3/4/6); mostly-outdoor search once CX-1 lands | Rerouting (IOPE-A3); arrival rules (NAV-6) | Ranked options appear for indoor-vs-outdoor test pairs |
+| 5 | Route test suite data; light review of the North Campus import and building directory (CX-A2); BBB and EECS tracing | Instruction synthesis (IOPE-4); step list screen | Tradeoff explanations (RANK-5); option comparison screen | Manual guidance flow end to end; start GPS tracking on simulated tracks (NAV-3) | All skeletal features built |
+| 6 | Integration and skeletal acceptance | Integration and skeletal acceptance; step-free routing (IOPE-A1); building destinations in resolution (CX-A2) | Integration and skeletal acceptance; weather client (WX-1) | Integration and skeletal acceptance | **Skeletal milestone** |
 | 7 (Thanksgiving, light) | BBB and EECS tracing (VCN-A1), all help | Trip exclusions (IOPE-A2) | Weather context and fallback (WX-2–3); start NLP-1 | Outdoor GPS tracking and deviation (NAV-3) | Weather changes rankings |
 | 8 | Finish VCN-A1 including outdoor paths; packaging and versioning (VCN-5) | Full route test suite; UI polish with D | Natural-language preferences (NLP-1–4) and provider wiring (NLP-5) | Leg switching and static indoor guidance (NAV-4) | MVP feature-complete: full guided trip outdoors and indoors |
 | 9 | MVP route test suite green | Integration and MVP acceptance | NLP evaluation run and fixes | Session persistence (NAV-2); failure-injection run | **MVP freeze (about December 11)** |
@@ -466,6 +466,15 @@ Outdoor paths around the mapped buildings are part of the base map, because the 
 
 The skeletal product covers the paths around GGBL and Dow (CX-1); the MVP adds the paths around BBB and EECS (VCN-A1).
 
+**North Campus building destinations (MVP, CX-A2).** The MVP widens the outdoor import from the mapped buildings to all of North Campus (a hand-drawn campus boundary, proposed), so the app can take people to any North Campus building, even one without indoor maps.
+
+1. **Two review levels.** Paths within 150 m of the four mapped buildings get the full review above. Paths elsewhere get a light review: fix only obvious errors such as missing links or paths through buildings. Their `step_free` comes from OpenStreetMap (`highway = steps` gives `no`, anything else `yes`) and is flagged `step_free_verified = no`, so step-free routes that use them say "step-free not verified" for those parts. `covered` defaults to `no`.
+2. **Building directory.** The tool imports every North Campus building outline and name from OpenStreetMap into the `footprints` layer. The team adds common nicknames and abbreviations ("Pierpont", "Dude", "FXB") to the building names table. Only the four traced buildings are marked `indoor_mapped = yes`.
+3. **Destination points.** For each building without indoor maps, the destination is its nearest OpenStreetMap entrance node if it has one. Otherwise it is the point on the outdoor network closest to its outline, at most 40 m away (proposed); a building with no path that close is left out of the directory with a build warning.
+4. **Street addresses (optional, needs a connection).** Apple's address search turns a typed address into a coordinate. If it lies inside the North Campus boundary it is resolved like a dropped pin; otherwise the app says "not covered".
+
+The indoor-versus-outdoor comparison only matters where buildings connect indoors; for other buildings the app simply gives a good walking route.
+
 ### 4.3 Step-by-Step Build Plan
 
 Each step lists what gets built, the sub-features it delivers, what it needs first, and the test that marks it done. Step IDs (S1, M1, G1, T1) are meant for the team tracker.
@@ -494,6 +503,7 @@ Goal: a user picks any two points in or around GGBL and Dow, sees two or three r
 | S16 | Rerouting from a picked location | IOPE-A3 | S7, S15 | Every reroute is a new route to the same destination |
 | S17 | Basic route screen: pick points, compare options, follow steps (UI; detailed in the next assignment) | UI | S9 to S16 | A first-time user completes a guided trip without help |
 | S18 | Skeletal route test suite, including indoor-vs-outdoor pairs | Test asset | S3, S5 | Runs in one command and passes |
+| S19 | Arrival rules chosen by destination type: "I've arrived at room \_\_" for indoor rooms, GPS within 15 m for 5 s for outdoor points, manual "I've arrived" for both | NAV-6 | S15 | Every trip on every simulated track ends exactly once, by the rule for its destination type |
 
 **Skeletal acceptance:** every scenario tagged (S) in Exhibit E-J passes in airplane mode.
 
@@ -515,6 +525,7 @@ Goal: routes between any points in or around BBB, Dow, GGBL and EECS, ranked wit
 | M10 | Session persistence and restore | NAV-2 | S15 | Killing and reopening the app restores the trip |
 | M11 | Full MVP route test suite (about 100 pairs) | Test asset | M1 | Every connector, stair, elevator and entrance is used by at least one pair |
 | M12 | GPS track set: recorded walks around all four buildings plus generated tracks | Test asset | M1 | Covers every entrance, at least one off-route walk and one pass-by of a non-route door |
+| M13 | North Campus path import with light review, building directory and destination points; optional address search | CX-A2 | CX-1, IOPE-1 | Every building in the directory resolves to an outdoor destination that every mapped room can reach |
 
 **MVP acceptance:** every scenario tagged (S) or (MVP) in Exhibit E-J passes; the app routes and ranks with presets in airplane mode; weather and typed preferences fail back cleanly.
 
@@ -705,11 +716,12 @@ A TripRequest describes only the first leg and is never edited. Everything that 
 
 | Field | Type | Req. | Meaning | Example |
 | --- | --- | --- | --- | --- |
-| `kind` | One of `room`, `entrance`, `map_point`, `position`, gps | Yes | What the user gave | `room` |
+| `kind` | One of `room`, `entrance`, `map_point`, `position`, gps, building | Yes | What the user gave | `room` |
 | `room_id` / `entrance_id` | Text | When kind matches | Picked item | `DOW-2150` |
 | `node_id` | Integer | When kind is `map_point` or `position` | Node chosen on the map or snapped from a position | `10011` |
 | `position_ref` | Reference to PositionEstimate | When kind is `position` | Estimate used | `P-2219` |
 | `gps_ref` | Reference to GpsFix, plus rounded map x and y | When kind is gps | Fix used; the route starts at a temporary node rebuilt from the stored coordinates (4.8.15) | `G-0412` |
+| `endpoint_type` | One of indoor\_room, outdoor\_point | Yes | Set by resolution (4.8.3); decides how the trip starts and how it ends (4.8.14) | `indoor_room` |
 
 **Route**
 
@@ -990,7 +1002,7 @@ Floorplan PNGs are bundled as separate image files named in the floors table, so
 | Table | Primary key | Columns (types from 4.4.1) | Indexes |
 | --- | --- | --- | --- |
 | `manifest` | `key` | `key`, `value` (one row per manifest field) | none |
-| `buildings` | `building_id` | `building_id`, `name`, `center_x`, `center_y`, footprint (outline polygon as compact text, 4.2.11) | none |
+| `buildings` | `building_id` | `building_id`, `name`, `center_x`, `center_y`, footprint (outline polygon as compact text, 4.2.11), indoor\_mapped, destination\_node\_id | none |
 | `building_names` | (`name_key`, `building_id`) | `name_key` (normalized), `building_id` | on `name_key` |
 | `floors` | `floor_id` | `floor_id`, `building_id`, `label`, `level`, `floor_height_m`, `floorplan_image`, four bound columns | on (`building_id`, `label`); on `level` |
 | `nodes` | `node_id` | `node_id`, `kind`, `floor_id`, `level`, `x`, `y`, `ref_id` | on `floor_id`; on `kind`; on `ref_id` |
@@ -1403,7 +1415,12 @@ Because the estimate is a lower bound, A\* returns the cheapest path. Costs are 
 5. If several rooms match, return up to 8 candidates sorted by exactness, then by distance from the other endpoint if known.
 6. A suite member resolves to its parent's node, and the instruction says "Room 1571A is inside 1571."
 
-**Buildings and unmapped places.** If the input names only a mapped building ("EECS", "Beyster"), the destination is that building's main public entrance (`entrance_class = main`, else the nearest public entrance). If it names a North Campus building that is not in the map package, the answer is "That building isn't covered yet" rather than "not found"; the package carries a short list of those names for this.
+**Endpoint types (IOPE-1).** Every resolved origin and destination carries a type, and the rest of the trip depends on it:
+
+- `indoor_room`: a room in a building with indoor maps, typed as building + room number or picked on the floorplan. An indoor origin starts at that room's node. An indoor destination ends only when the user taps "I've arrived at room \_\_" (4.8.14).
+- `outdoor_point`: everything else. That is the current GPS location, a dropped pin, or any North Campus building named by name, nickname or (with a connection) street address (4.2.11). An outdoor endpoint is a point on the outdoor network, and an outdoor destination ends by GPS arrival, as in a conventional navigation app (4.8.14).
+
+A mapped building named without a room becomes an `outdoor_point` at its main public entrance (`entrance_class = main`, else the nearest public entrance). A room in a building without indoor maps ("Duderstadt 2160") resolves to that building as an `outdoor_point`, and the app says indoor directions aren't available there. A place outside North Campus returns "not covered"; trips from anywhere are Stretch Goal 1.
 
 **Places vs. preferences.** The destination box resolves only places, and the preference box goes only to the language model. If the model's output names a room or a route, that part is dropped (validation, 4.7.2) and the app says what it ignored, for example "I can't change the destination from here."
 
@@ -1598,7 +1615,12 @@ Rerouting always loops back to tracking with a new route ID. Pausing can happen 
 
 **Reroute request.** Always the same shape: origin = the snapped GPS position on an outdoor leg (4.8.15), the leading hypothesis's nearest node with Stretch Goal 2, or the picked room or entrance, destination = the session's destination, constraints = the session's current constraints including exclusions. The new route has role `reroute` and `supersedes` the previous one. Instructions restart from the new route's first step. Automatic reroutes are limited to one every 10 s (proposed) to avoid flicker; manual triggers are never delayed.
 
-**Arrival.** Indoors, the user taps "I've arrived" (or, with Stretch Goal 2 in auto mode, the leading position stays on the destination's floor within 5 m along the graph of its node for 3 s at confidence 0.8 or more). Outdoors, GPS within 15 m of an outdoor destination for 5 s (proposed). Only arrived sessions become a "last destination" start hint.
+**Arrival.** The rule is chosen from the destination's type (4.8.3) when the trip is planned:
+
+- **`indoor_room`:** the trip ends only when the user taps "I've arrived at room \_\_". The button is offered once the steps reach the final indoor leg and is always reachable from the menu. With Stretch Goal 2 in auto mode, the trip also ends when the leading position stays on the destination's floor, within 5 m along the graph of its node, for 3 s at confidence 0.8 or more.
+- **`outdoor_point`:** the trip ends when GPS stays within 15 m of the destination for 5 s (proposed), as in a conventional navigation app. "I've arrived" works here too.
+
+Arrival is its own skeletal feature, **NAV-6 Arrival Rules**. It picks the rule when the trip is planned, fires exactly once (session to `arrived`, then `ended`), and is tested with simulated GPS tracks; NAV-3 feeds it live GPS in the MVP, and Stretch Goal 2 adds LOC-A2 as one more arrival signal without changing it. The session lifecycle (NAV-1) only calls it. Only arrived sessions become a "last destination" start hint.
 
 **Backgrounding and reopening.** Students lock and pocket their phones mid-walk, so an active trip keeps running in the background. The app enables the location background mode, starts GPS updates in the foreground at `start`, and sets `allowsBackgroundLocationUpdates` on its location manager. With the ordinary "While Using the App" permission this keeps GPS updates, deviation checks and leg switching running after the screen locks; iOS shows the blue location indicator. No "Always" permission is needed. Background updates stop when the session reaches `arrived` or `ended`, or after 30 minutes without progress (proposed). A lock-screen Live Activity showing the next step is a stretch item, not MVP.
 
@@ -1610,7 +1632,7 @@ The `paused` state is therefore used only when iOS suspends or ends the app anyw
 
 #### 4.8.15 Outdoor GPS tracking and leg switching (NAV-3, NAV-4)
 
-1. **Origin hints.** When a trip is planned, the app proposes an origin in this order. (a) A GPS fix with accuracy of 20 m or better that lies outside every building footprint (4.2.11) is snapped to the nearest point on an outdoor edge (temporary node, below). (b) If the fix lies inside or within 10 m of a footprint, or its accuracy is worse than 20 m, the app asks "Which room are you in?", pre-filled with the last arrived destination if it is in that building and less than 3 hours old (proposed), then recent rooms in that building. (c) With no usable fix within 10 s, the same question lists the last arrived destination and recent rooms. Accepting a suggestion sets `origin_source = suggested_accepted`; a snapped outdoor fix sets `auto_filled`. The user can always pick something else.
+1. **Origin choice.** The user chooses how to start: **Current location (outdoors)**, which uses GPS, or **A classroom**, which uses a typed or picked room (an `indoor_room` origin). For current location, a fix with accuracy of 20 m or better outside every building outline is snapped to the nearest point on an outdoor edge (temporary node, below) and sets `origin_source = auto_filled`. If the fix is inside or within 10 m of a building outline, or no usable fix arrives within 10 s, the app suggests starting from a classroom instead, pre-filled with the last arrived destination if it is in that building and less than 3 hours old (proposed), then recent rooms; accepting sets `origin_source = suggested_accepted`. The app never snaps someone sitting in a classroom to a sidewalk.
 2. **Progress.** On each fix, project the position onto the current outdoor leg and move the instruction pointer to the nearest step ahead of it, never backwards by more than one step.
 3. **Deviation.** As in 4.8.14.
 4. **Entering a building.** Switch to indoor guidance when the position is within 20 m of the route's entrance and any of these holds: GPS accuracy has worsened past 25 m; the user has stopped for 5 s; the fix has been inside that building's footprint for 5 s; or progress along the leg has passed the end of the entrance link (all proposed). iPhones often keep good accuracy near glass, so the footprint and progress checks matter most.
@@ -1782,5 +1804,6 @@ The recorded set must cover every routable entrance of the mapped buildings at l
 8. **Session timeouts.** Are 2 minutes (resume without asking) and 2 hours (session expiry) right for how students use the app between classes?
 9. **Elevator cost.** Should the elevator wait cost be measured during class change times, when it is much longer?
 10. **Proposed thresholds.** Which GPS thresholds (snap accuracy, deviation distance, switching radius) should be tuned after the first recorded walks?
+
 
 
