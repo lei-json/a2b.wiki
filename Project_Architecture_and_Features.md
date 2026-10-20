@@ -522,7 +522,7 @@ Goal: a user picks any two points in or around GGBL and Dow, sees two or three r
 | Oct 20 build | Result |
 | --- | --- |
 | Floors in the package | DOW-2 and GGBL-1, both level 2 |
-| Nodes / edges / room rows | 435 / 440 / 234 (58 of them suite members) |
+| Nodes / edges / room rows | 436 / 441 / 234 (58 of them suite members) |
 | Rejections / warnings | 0 / 2: GGBL1-EECS2 waits for EECS floor 2; a 3 m stair line on GGBL hallway 36 has step\_free = no |
 | Traced hallway length vs. corridor edge length | Equal to the millimetre: Dow 406.47 m, GGBL 688.97 m |
 | DOW2-GGBL1 doorway gap | 0 m |
