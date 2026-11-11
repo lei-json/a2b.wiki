@@ -2,11 +2,12 @@
 
 Each member is the primary owner of the modules listed under their name and the backup speaker for the owner(s) listed. File paths are relative to the repository root.
 
-## James — Graph building and route search
+## James — Graph building, validation and route search
 
 **Backup speaker for:** Mahima
 
-**Map converter (graph building)**
+**Map converter (validation and graph building)**
+- `tools/convert/a2b_convert/validate.py`
 - `tools/convert/a2b_convert/graph.py`
 - `tools/convert/a2b_convert/align.py`
 - `tools/convert/a2b_convert/geometry.py`
@@ -28,18 +29,14 @@ Each member is the primary owner of the modules listed under their name and the 
 - `app/RouteFinder/Package.swift`
 - `.github/workflows/route.yml`
 
-**Map drawing**
-- `app/A2B/A2B/MapCanvas.swift`
+**Tests and data:** `tools/convert/tests/` (`test_validate.py`, `test_graph.py`, `test_align.py`, `test_outdoor.py`, `test_real_package.py`, `fixtures/`), `CostTests.swift`, `IndexTests.swift`, `CaseTests.swift`, `AcceptanceTests.swift`, `Support.swift`, `golden_path_ids.txt`, the `map/` folder, the bundled `a2b_map.sqlite` and floorplans
 
-**Tests and data:** `tools/convert/tests/` (`test_graph.py`, `test_align.py`, `test_outdoor.py`, `test_real_package.py`, `fixtures/`), `CostTests.swift`, `IndexTests.swift`, `CaseTests.swift`, `AcceptanceTests.swift`, `Support.swift`, `golden_path_ids.txt`, the `map/` folder, the bundled `a2b_map.sqlite` and floorplans
-
-## Mahima — Map data, directory and endpoints
+## Mahima — Map data, directory, endpoints and map drawing
 
 **Backup speaker for:** James
 
-**Map converter (data loading and validation)**
+**Map converter (data loading and package writing)**
 - `tools/convert/a2b_convert/load.py`
-- `tools/convert/a2b_convert/validate.py`
 - `tools/convert/a2b_convert/schema.sql`
 - `tools/convert/a2b_convert/write.py`
 - `tools/convert/a2b_convert/checksum.py`
@@ -55,10 +52,11 @@ Each member is the primary owner of the modules listed under their name and the 
 - `app/RouteFinder/Sources/RouteFinder/MapCoordinates.swift`
 - `app/RouteFinder/Sources/RouteFinder/LocationFeed.swift`
 
-**Start, home, search and arrival screens**
+**Screens and map drawing**
 - `app/A2B/A2B/HomeAndSearch.swift`
+- `app/A2B/A2B/MapCanvas.swift`
 
-**Tests:** `test_validate.py`, `test_write.py`, `test_checksum.py`, `tools/convert/tests/vectors/`, `EndpointResolverTests.swift`, `BuildingResolutionTests.swift`, `MapStoreTests.swift`, `BundledAssetTests.swift`, `SearchSuggestionTests.swift`, `ThinGPSTests.swift`
+**Tests:** `test_write.py`, `test_checksum.py`, `tools/convert/tests/vectors/`, `EndpointResolverTests.swift`, `BuildingResolutionTests.swift`, `MapStoreTests.swift`, `BundledAssetTests.swift`, `SearchSuggestionTests.swift`, `ThinGPSTests.swift`
 
 ## Jason — Ranking and route options
 
