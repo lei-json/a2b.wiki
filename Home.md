@@ -6,3 +6,4 @@
 * [View UI/UX](View_UI_UX)
 * [Team Roster](Team_Roster)
 * [AGENTS.md and Honor Code and Peer-Review Pledge](AGENTS)
+* [Code Review](Code-Review)
