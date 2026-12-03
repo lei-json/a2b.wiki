@@ -4,7 +4,7 @@ A2B is an iPhone app that gives step-by-step directions to classrooms in the con
 
 ### James — Map and Routing Lead
 
-James built the foundation that the rest of A2B runs on. He wrote the conversion tool that turns our hand-traced QGIS floorplans into a validated, versioned map package, and led the mapping of GGBL, Dow, BBB and EECS, including the connectors between buildings whose floor numbers don't line up. He also built the outdoor walkway network that lets the app route to any North Campus building. In the app he implemented the A\* route search at its core, as well as mid-trip rerouting and trip exclusions such as "elevator out." James also wrote the team's technical implementation proposal and story map. They set the architecture, the rule that every optional feature must fall back to the basic route when it fails, and the week-by-week schedule the team worked to.
+James built the foundation that the rest of A2B runs on. He wrote the conversion tool that turns our hand-traced QGIS floorplans into a validated, versioned map package, and led the mapping of GGBL, Dow, BBB and EECS, including the connectors between buildings whose floor numbers don't line up. He also built the outdoor walkway network that lets the app route to any North Campus building. In the app he implemented the A\* route search at its core, as well as mid-trip rerouting and trip exclusions such as "elevator out." James also wrote the team's technical implementation proposal using the Elephant and Goldfish Model. He set the architecture, the rule that every optional feature must fall back to the basic route when it fails, and the week-by-week schedule the team worked to.
 
 ### Mahima — UI/UX Design Lead
 
