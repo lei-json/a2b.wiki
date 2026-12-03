@@ -1,3 +1,4 @@
+### [Home](Home)
 ### [Getting Started](Getting_Started)
 ### [Team Roster](Team_Roster)
 ### [Project Architecture and Features](Project_Architecture_and_Features)
