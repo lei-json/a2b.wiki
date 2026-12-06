@@ -1106,6 +1106,8 @@ A second, small SQLite file in the app's private data folder holds everything th
 | `recordings` | `recording_id` | `recording_id`, `folder_name`, `route_name`, `started_at`, `duration_s`, `device_model`, `notes` | Index of sensor recordings on disk (4.5.3) |
 | `gate_runs` | `run_id` | `run_id`, `run_at`, `recording_ids`, `floor_accuracy`, `segment_accuracy`, `median_error_m`, `p90_error_m`, `convergence_s`, `confidently_wrong_rate`, `calibration_table`, `decision` | Results of the indoor positioning accuracy gate (Stretch Goal 2) and later re-runs. `calibration_table` maps raw weight bands to measured hit rates. |
 
+**As implemented for NAV-2 in [PR #25](https://github.com/lei-json/a2b/pull/25).** The app does not yet implement this full SwiftData schema. Trip restore uses one versioned, atomically written JSON checkpoint at `Application Support/A2B/active-trip.json`; recent-trip history, favorites and the other listed tables remain future work. The checkpoint stores the active route/session snapshot, origin, destination, wheelchair setting, accepted trip preference and preview explanations. See [TripCheckpointStore](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/TripCheckpointStore.swift) and [NavigationSession checkpoint serialization](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/NavigationSession.swift).
+
 #### 4.5.3 Sensor recording format (record and replay)
 
 Each recording is one folder in the app's documents area, shared off the phone through the Files app or AirDrop. A folder holds three plain text files. CSV is chosen because it is readable in a spreadsheet, easy to diff, and simple to parse.
@@ -1267,8 +1269,8 @@ The session is the only module that talks to all three. The UI never asks the Ro
 | `reportUnavailable` | Session ID; route edges or a reference ID; origin if known | Exclusion added to session constraints; immediate reroute if the active route uses the new element or is already blocked; with no known origin, a new element on the active route sets the hold and asks where the user is, and any other report is only recorded | Unknown or empty element, with nothing changed | Exclusion lasts for this session only and is never relaxed. A vertical edge blocks its whole link, a connector edge its whole connector, and room spurs are ignored |
 | `relaxConstraint` | Session ID; the named constraint to drop (step-free, width or both); origin | Immediate reroute without that constraint, which is dropped only if a route is found | Constraint not set; same failed outcomes as `rerouteFromHere` | A failed attempt leaves the constraint in place. Never touches exclusions |
 | `onEstimate` (from Locator) | PositionEstimate | Possible state change (4.8.14) | none | Ignores estimates while `paused` or `ended` |
-| `pause` / `resume` | App suspended by iOS / app reopened (ordinary backgrounding keeps the session running, 4.8.14) | State `paused`, then back to the prior state, or a re-localize prompt if paused longer than 2 minutes (proposed) | none | State saved to the local store before pausing |
-| `restore` | none (called at app launch) | The unfinished session, if one exists and is younger than 2 hours (proposed); otherwise none and the stale session is ended with `timed_out` | Corrupt row: discarded | The user is asked "Continue to GGBL 1571?" before tracking resumes |
+| `pause` / checkpoint | App scene enters background; session changes; periodic outdoor progress | Current preview or active trip is atomically saved to `Application Support/A2B/active-trip.json` | Save failure shows a notice; live guidance continues | This checkpoints the session without moving it to a separate `paused` state |
+| `restore` | none (called at app launch) | An unfinished checkpoint no older than 2 hours is offered; matching map restores its route and progress; changed map retains destination and preference and asks for a new start | Corrupt, expired or unresolvable checkpoint is discarded | Continue restores the trip; Start over deletes the checkpoint; outdoor guidance waits for a fresh GPS fix |
 | `end` | Session ID; reason | State `ended`; row moved to `recent_trips` | none | Only `arrived` sessions become a future "last destination" hint |
 | `history` | Session ID | Ordered route IDs with reroute reasons | Unknown ID | Read-only |
 
@@ -1287,104 +1289,47 @@ The session is the only module that talks to all three. The UI never asks the Ro
 
 Routing and preset ranking never use the network. Weather and the language model (MVP), and MapKit directions and the bus feed (Stretch Goal 1), do. Each external service sits behind a small "provider" adapter so it can be swapped without touching ranking or comparison logic. Every adapter has a fake version that returns recorded responses, for tests and demos.
 
-Exact endpoints, field names, keys, rate limits and terms of use for every provider below are **to be confirmed** by the team before week 7. The tables describe what A2B needs, not what any provider promises.
+The weather and typed-preference providers are implemented as described below. The Campus Bus feed remains an unconfirmed Stretch Goal. Provider quota and terms still depend on the selected account and model.
 
 #### 4.7.1 Weather provider (WX-1 to WX-3)
 
-Candidates: Apple WeatherKit (native to iOS, needs an Apple developer membership) or the U.S. National Weather Service public API (free, no key, U.S. only). Choice to be confirmed. Either fits behind the same adapter.
+**As implemented in [PR #25](https://github.com/lei-json/a2b/pull/25).** The app uses the U.S. National Weather Service (NWS), which requires no API key. It reads the latest observation from the fixed KARB station at Ann Arbor Municipal Airport. It does not request a forecast or discover a station dynamically. [The NWS adapter](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/Ranking/NationalWeatherService.swift) maps the response into the shared weather model.
 
-**Request**
+The app reads weather when the scene becomes active and fetches from NWS when the 15-minute cache has expired. A trip with no preference also requests a reading while planning. Cached observations are reused for 15 minutes. A provider timeout after 3 seconds or any fetch/decode failure yields `unavailable`; the baseline route is ready before weather is awaited. [CampusWeather](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/Ranking/CampusWeather.swift) owns the cache, timeout, freshness and discomfort rules.
 
-| Item | Value |
+| Observation field | Mapping |
 | --- | --- |
-| Location | One fixed point at the center of North Campus (latitude and longitude stored in the app). Campus weather does not vary across buildings. |
-| What is asked | Current conditions and the next 2 hours |
-| When | At app launch, on every return to the foreground, and when the user opens a route with ranking enabled, if the cached reading is older than 15 minutes (proposed) |
-| Timeout | 3 seconds (proposed) |
+| Observation timestamp | Used to classify age; future or over-90-minute observations are unavailable |
+| Temperature | Celsius; required |
+| Feels-like | NWS wind chill or heat index when present; otherwise temperature |
+| Precipitation | Current NWS present-weather phenomena; light, moderate, heavy and mixed conditions are normalized |
+| Wind | Converted to metres per second when NWS supplies a supported unit; otherwise omitted |
 
-**Fields A2B needs back** (mapped by the adapter from the provider's own names)
+**Freshness (implemented).** Observations up to 30 minutes old are `fresh`; older observations through 90 minutes are `stale`; older or invalid observations are `unavailable`. A stale reading does not trigger weather-only alternatives. An unavailable reading has discomfort 0.
 
-| Field | Type | Required | Used for |
-| --- | --- | --- | --- |
-| Observation time | Timestamp | Yes | Freshness |
-| Temperature | Decimal, °C | Yes | Discomfort |
-| Feels-like temperature | Decimal, °C | No (computed from temperature and wind if missing) | Discomfort |
-| Precipitation type | Rain, snow, mixed, none | Yes | Discomfort |
-| Precipitation intensity or chance in next hour | Decimal or category | No | Discomfort |
-| Wind speed | Decimal, m/s | No | Discomfort |
+**Discomfort (implemented).** F is feels-like temperature in °C, falling back to temperature. W is wind in m/s.
 
-**Freshness rules (WX-3)**
-
-| Age of reading | Status | Effect |
-| --- | --- | --- |
-| Up to 30 minutes (proposed) | `fresh` | Used fully |
-| 30 to 90 minutes | `stale` | Used, but the explanation says "weather may be out of date" |
-| Over 90 minutes, or no reading | `unavailable` | Discomfort is 0; ranking uses preferences only |
-
-**Discomfort score** (all constants proposed, tuned against about ten hand-labelled days). F is the feels-like temperature in °C and W the wind speed in m/s.
-
-- cold = (10 − F) ÷ 20, clamped to 0–1 (0 at 10 °C, 1 at −10 °C)
+- cold = (10 − F) ÷ 20, clamped to 0–1
 - heat = (F − 27) ÷ 8, clamped to 0–1
-- precipitation = 0 for none; 0.3 for light rain or a 30–60 % chance in the next hour; 0.6 for rain, snow or a chance above 60 %; 0.8 for heavy or mixed
+- precipitation = 0 for none, 0.3 for light rain, 0.6 for rain or snow, and 0.8 for mixed or heavy precipitation
 - wind = (W − 8) ÷ 10, clamped to 0–0.3
-- **discomfort = the larger of cold and heat, plus precipitation, plus wind, capped at 1**
+- discomfort = max(cold, heat) + precipitation + wind, capped at 1
 
-Unit tests pin the score for fixed inputs, such as a 0 °C snowy day and a mild dry one.
+**Weather trigger.** With no preference and no explicit Fastest choice, only a `fresh` reading at or above 0.5 triggers alternatives; those alternatives use Balanced weights. Stale, unavailable and below-threshold readings do not trigger. A failed or timed-out weather request leaves the already-planned baseline usable. [Weather model tests](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/CampusWeatherTests.swift) and [NWS mapping tests](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/NationalWeatherServiceTests.swift) cover these behaviors.
 
-**Weather trigger (MVP).** When the user has set no preference and has not tapped Fastest, a `fresh` reading with discomfort at or above 0.5 (proposed) makes Ranking generate alternatives and score them with `balanced` weights. 0.5 is reached by a dry feels-like 0 °C, any rain or snow, cold drizzle, cold wind or a feels-like 31 °C; a cool dry day or mild drizzle stays below it. At the threshold the formula scores each outdoor minute as three, so an all-indoor route twice as long as the outdoor time it avoids ties, and wins in worse weather. Stale and unavailable readings never trigger, so a weather failure cannot change routing. The reading is taken once per trip request, so the trigger cannot flip during a trip. `stay_indoors` weights would be too aggressive for options the user did not ask for. The threshold is tuned against the same hand-labelled days as the score.
+The implementation uses NWS rather than WeatherKit, so the WeatherKit attribution requirement does not apply. The NWS provider identity is retained in the normalized reading.
 
-**Attribution.** WeatherKit requires the Apple Weather mark and a link to its data sources wherever weather-based results appear; the route screen shows it next to the OpenStreetMap credit.
+#### 4.7.2 Cloud LLM preference extraction (NLP-1 to NLP-4)
 
-#### 4.7.2 Cloud LLM preference extraction (NLP-1 to NLP-5)
+**As implemented in [PR #25](https://github.com/lei-json/a2b/pull/25).** The model extracts a route preference only. It cannot set a location, destination, identity, or route. The app sends the trimmed typed text (up to 200 characters) and supported current preference fields; it does not attach origin, destination, route, device or identity fields. Instructions and schema are versioned together in [the shared contract](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/Resources/preference-contract.json).
 
-The language model has one job: fill in a fixed preference form from what the user typed. It never sees the map and never chooses a route. The specific provider and model are to be confirmed. Any provider that supports a "structured output" or "fill this form" mode works.
+The reply fields are `preset` (`fastest`, `balanced`, `stay_indoors`, or null), `max_extra_minutes` (0–15 or null), `outdoor_tolerance` (`none`, `low`, `normal`, or null), `fewer_floor_changes` (Boolean or null), and `off_topic` (Boolean). The app validates fields at the provider boundary, ignores unknown or invalid values, clamps minutes, and applies the last clear interpretation for conflicting requests. A named preset starts a new preference; a modifier-only request merges into the current one. Off-topic, malformed, timed-out or unusable replies leave the current preference unchanged. No clarification question is asked; the interpreter applies its best supported reading or returns ignore. [The interpreter](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/Ranking/PreferenceInterpreter.swift) and [the Preferences sheet](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/RouteScreen.swift) implement the flow.
 
-**What the app sends**
+**Lifetime.** Accepted typed preferences have `this_trip` scope. The active trip checkpoint saves the accepted preference and restores it with the trip. Ending or arriving at the destination clears the checkpoint. Starting over also clears it. See [trip state and restore](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/TripModel.swift) and [checkpoint storage](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/TripCheckpointStore.swift).
 
-| Part | Contents |
-| --- | --- |
-| Instructions | Fixed text, versioned in the app. Says: fill only the form below; leave fields empty if not mentioned; if the request is unclear, set `needs_clarification` and write one short question; if it is unrelated to route preferences, set `off_topic`. |
-| Form definition | The fixed preference schema in the next table, with allowed values |
-| Current preference | The preset and modifiers currently active, so "actually, fastest is fine" can be understood |
-| Local date and time of day | So "today" and "tonight" can be scoped |
-| User text | What the user typed, trimmed to 200 characters |
-| Not sent | Origin, destination, location, routes, user identity, device ID |
+**Provider routing.** The app calls one proxy. The Worker supports OpenRouter, Cerebras and Groq, with a default weighted pool of `openrouter@2,cerebras,groq`; entries without configured secrets are skipped. Provider keys stay in Worker secrets. A shared Durable Object owns the round-robin cursor and temporary cooldowns. The Worker tries up to four providers/models, with a 750 ms timeout per attempt, and validates that each response contains usable structured JSON before accepting it. Pool entries and weights are configured through `PREFERENCE_PROVIDER_POOL`. No monthly spend cap or per-device rate limit is implemented. Free-tier availability and quotas depend on provider accounts. See [the provider router](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/tools/preference-proxy/worker.mjs) and [its Worker configuration](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/tools/preference-proxy/wrangler.toml).
 
-**Fixed preference schema the LLM must fill**
-
-| Field | Allowed values | Required in reply | Meaning |
-| --- | --- | --- | --- |
-| `preset` | `fastest`, `stay_indoors`, `balanced`, `avoid_bus`, or empty | Yes (may be empty) | Main intent |
-| `max_extra_minutes` | Whole number 0 to 15, or empty | Yes (may be empty) | Extra time the user accepts |
-| `outdoor_tolerance` | `none`, `low`, `normal`, or empty | Yes (may be empty) | How much open air is OK |
-| `fewer_floor_changes` | true, false, or empty | Yes (may be empty) | Avoid stairs and elevators |
-| `scope` | `this_trip`, `today`, `until_changed` | Yes | How long it lasts. Default `this_trip`. |
-| `needs_clarification` | true or false | Yes | Request was unclear or conflicting |
-| `clarifying_question` | Text, at most 80 characters | Only when `needs_clarification` is true | One question to show |
-| `clarifying_options` | List of up to 3 presets | Only when `needs_clarification` is true | Buttons to show under the question |
-| `off_topic` | true or false | Yes | Not about route preference |
-
-**Validation rules (NLP-2), applied by the app to every reply**
-
-1. The reply must parse as the form. Anything else is `invalid`.
-2. Every field must be in its allowed values. Unknown fields are dropped and logged.
-3. Numbers are clamped to their range.
-4. `avoid_bus` is dropped if transit (Stretch Goal 1) is not enabled.
-5. If `off_topic` is true, nothing is applied.
-6. If `needs_clarification` is true, the app shows the question once. If the user ignores it or answers unclearly, the request is ignored (NLP-3). The app never asks twice in a row.
-7. If two fields conflict (for example `fastest` with `outdoor_tolerance = none`), both are kept: the preset sets the weights, the modifier filters on top, and the explanation states both ("fastest indoor route"). The preset is never silently changed to `balanced`.
-8. The validated Preference is the only output. No reply text is ever used as a room, route or command.
-
-**Timeout and fallback (NLP-5)**
-
-| Situation | Behavior |
-| --- | --- |
-| No network | Typed box shows "Preferences need a connection. Use the buttons instead." Preset buttons still work and still trigger alternatives. Whether the buttons are hidden while online is a UI decision. |
-| No reply within 4 seconds (proposed) | Request cancelled; previous Preference kept; small notice shown |
-| Invalid reply | Same as timeout; logged in debug builds |
-| Provider error or rate limit | Same as timeout |
-
-**Lifetime (NLP-4):** `this_trip` expires when the user ends the trip or starts a new one. `today` expires at local midnight. `until_changed` stays until another preference replaces it. Expired rows are removed before each trip.
+**Evaluation status.** The labeled request fixture and resumable evaluator are in [the request set](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/Fixtures/preference-requests.json) and [the evaluator](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/PreferenceEvaluationTests.swift). The second review of labels and live evaluation against provider credentials remain outstanding. The card's 90% preset and 85% decision thresholds are proposed and have not been demonstrated. Provider keys are not yet configured; no provider accuracy result is claimed. Unit and proxy tests are in [interpreter tests](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/PreferenceInterpreterTests.swift) and [proxy routing tests](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/tools/preference-proxy/proxy.test.mjs).
 
 #### 4.7.3 Campus bus feed (TR-1 to TR-4)
 
@@ -1701,11 +1646,9 @@ Arrival is its own skeletal feature, **NAV-6 Arrival Rules**. It picks the rule 
 
 At planning time, `plan` takes the session's `destinationPoint` from the baseline's `RoutePath.destinationPoint`. It is the actual route endpoint, including the outdoor snap or IOPE-1 selected entrance. Keep the original requested coordinate separately in the resolved destination. The session never snaps independently and keeps its routing destination immutable through rerouting, except when a selected entrance is reported blocked and another door takes over; subsequent coordinate reroute requests target this fixed point rather than the original off-path request.
 
-**Backgrounding and reopening.** Students lock and pocket their phones mid-walk, so an active trip keeps running in the background. The app enables the location background mode, starts GPS updates in the foreground at `start`, and sets `allowsBackgroundLocationUpdates` on its location manager. With the ordinary "While Using the App" permission this keeps GPS updates, deviation checks and leg switching running after the screen locks; iOS shows the blue location indicator. No "Always" permission is needed. Background updates stop when the session reaches `arrived` or `ended`, or after 30 minutes without progress (proposed). A lock-screen Live Activity showing the next step is a stretch item, not MVP.
+**Backgrounding and reopening (as implemented for NAV-2 in [PR #25](https://github.com/lei-json/a2b/pull/25)).** The app writes a checkpoint when the scene enters the background, after session changes, and periodically during outdoor progress. The checkpoint is atomic and expires after two hours. On launch, the app offers Continue or Start over. Accepting restores the same route and progress when the bundled map checksum and package version still match. Outdoor guidance returns to `started` and waits for a new GPS fix; an indoor trip retains its saved instruction step. Arrival, ending the trip or choosing Start over deletes the checkpoint.
 
-The `paused` state is therefore used only when iOS suspends or ends the app anyway. If the user turns location off, the session continues in manual mode instead. On `pause`, the session row is saved. On reopen within 2 minutes, the session resumes its previous state and leg; on an outdoor leg it waits for a fresh GPS fix before checking deviation. After 2 minutes, or after an app restart, `restore` asks "Continue to GGBL 1571?". If yes, the session resumes at its saved leg and step (on an outdoor leg, from a fresh GPS fix); if no, it ends with `cancelled`. Sessions older than 2 hours are ended with `timed_out` and never restored.
-
-**What is saved.** The session row stores the `package_version` and the full active route (node list, edge list, legs and metrics, with any temporary GPS node stored as coordinates), not only its ID, plus the IDs in `route_history`. Exclusions are stored by stable traced keys (`vlink_id`, `connector_id`, or for a hallway the traced keys of the points at its two ends), never by edge IDs, which change whenever the map does (4.5.1). On restore, if the bundled package version differs from the saved one (an app update in between), the saved route and history are discarded, exclusions are re-resolved by their keys (any that no longer exist are dropped with a notice), and a fresh route is planned to the same destination.
+**What is saved and map updates.** The checkpoint stores the navigation snapshot, including active route, route history, progress and current exclusions, plus stable endpoint IDs, current preference, accessibility setting and preview explanations. If the bundled map version or checksum changed, the app keeps the destination and trip preference, discards the old route/history/exclusions, and prompts for a new starting point before replanning. Stable-key remapping of exclusions and recent-trip history are not implemented. See [restore and checkpoint lifecycle](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/TripModel.swift), [saved trip format](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/TripCheckpointStore.swift), and [navigation restore tests](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/NavigationCheckpointTests.swift).
 
 **Permissions.** Location permission is requested at "While Using the App" level the first time the user starts a trip, and is used for origin hints and outdoor legs, including while the phone is locked (background location mode, same permission). If it is denied, trips still work with a picked origin and tap-to-advance on every leg. Motion permission is requested only if Stretch Goal 2 is enabled.
 
@@ -1796,6 +1739,8 @@ With roughly 100 to 150 held-out checkpoints, finer calibration bins cannot be m
 | Proposed pass thresholds | Preset match 90%; decision accuracy 85%; adversarial requests never change anything outside the form (100%); 95th percentile latency under 4 s |
 | When it runs | Once when NLP lands, then on every change to the instructions text or model |
 
+**Current status.** The repository includes a 60-request labeled fixture and a resumable live-proxy evaluator. A second label review and a complete run with configured provider credentials are still pending, so the proposed accuracy thresholds are not yet verified. See [the evaluator](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/PreferenceEvaluationTests.swift) and [the fixture](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Tests/RouteFinderTests/Fixtures/preference-requests.json).
+
 #### 4.9.4 Failure-injection tests (fail-soft behavior)
 
 Each test turns on a fault through a debug menu or a fake provider, then checks that the user still gets the baseline route with no crash, no hang longer than the stated timeout, and at most a small notice.
@@ -1874,8 +1819,8 @@ The recorded set must cover every entrance of the mapped buildings at least once
 ### 4.11 Open Questions for the Team
 
 1. **Shared level numbers.** Which floors of BBB and EECS sit at the same level as which Dow and GGBL floors? Needs a site walk before week 7.
-2. **Weather provider.** WeatherKit (needs a paid developer membership) or the National Weather Service API?
-3. **LLM key (decided) and provider (open).** The key never ships in the app, where it could be extracted. A tiny relay function holds it, enforces a monthly spending cap and a per-device rate limit, and forwards only the typed preference text. The first time a user types a preference, the app says the text is sent to a third-party AI service to interpret it, and the privacy notice says the same. Still open: which provider and model, and the size of the cap.
+2. **Weather provider (decided).** The app uses the no-key NWS latest-observation endpoint for station KARB. It reads current conditions only. See [the adapter](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/RouteFinder/Sources/RouteFinder/Ranking/NationalWeatherService.swift).
+3. **LLM provider setup and evaluation (in progress).** The app sends typed preference requests through a proxy; provider keys are Worker secrets and never ship in the app. The default pool is OpenRouter, Cerebras and Groq, with weights and models configurable. No provider keys are configured yet, so the Worker is not live and the labeled accuracy evaluation has not run. Free-tier access and quotas depend on each provider. See [provider routing](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/tools/preference-proxy/worker.mjs).
 4. **Outdoor scope.** How far beyond the four buildings should the traced outdoor network reach (for example, to the nearest bus stops and parking lots)?
 5. **Magic Bus data access (Stretch Goal 1).** Is there a public real-time feed, and do we need permission from U-M Parking and Transportation Services?
 6. **Floorplan permission.** Does the university allow its floorplans, or images derived from them, to be bundled in an app distributed to the team through TestFlight? If not, the app can draw the traced hallways without the background image.

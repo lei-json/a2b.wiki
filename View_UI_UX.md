@@ -137,7 +137,7 @@ destination, session nil        → Route, with a message and "Change start"
 
 - **Not wheelchair accessible:** an option that uses any edge with `stepFree` false says so. The usability deck's slide 14 asks to "explicitly indicate when a route is not wheelchair accessible". The deck isn't on `master`, so that wording is quoted here. The app reads this from `path.halfEdges` and `graph.edges`.
 - **Avoid stairs:** this is a chip held in the view only, and it never reaches `Preference`. Sending it would turn one Fastest option into three. It stays unselected on camera.
-- **Typed preferences:** the "In your own words" box stays in Figma, since it's an MVP feature with no backend yet. Removing it leaves the sheet with Wheelchair accessible and Avoid stairs.
+- **Typed preferences:** the MVP now shows an "In your own words" field in Preferences when the proxy URL is configured. The request applies to this trip; the model cannot change places or routes, and the UI does not ask clarification questions. See [the Preferences sheet](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/RouteScreen.swift).
 
 **Time format:**
 
@@ -369,7 +369,7 @@ The backend keeps its 263 tests. The app gets one test: a headless run of the ma
 | A landmark sits behind a wall, because it's straight-line nearest | Check the steps used in the video |
 | Stepped paths and the main trip haven't been walked | Walk them before filming |
 | Xcode project merge conflicts | Use folder-synced groups, and keep signing settings out of commits |
-| App killed mid-trip loses the trip, since NAV-2 is deferred | Acceptable for a controlled recording |
+| Trip restore fails on relaunch or a map update | Verify Continue, Start over, fresh outdoor GPS, saved indoor step, and changed-map behavior on an iPhone |
 | Weather or building hours on filming day | Keep replay ready |
 
 ## 14. Visual design
@@ -402,7 +402,7 @@ The design follows `Usability Test Results.pptx`: four participants ran 17 tasks
 | Finding | Evidence | Decision in this proposal |
 |---|---|---|
 | Finding, comparing and choosing routes took too many steps | Tasks 1, 4 and 5: 3/4 each. Task 1 took 4 clicks, against 3 expected | Route is one map with one sheet holding options, explanations and presets (Change 1). Fastest is preselected, so Task 1 needs no preset tap |
-| The Preferences screen and "Edit wording" confused people | Task 6: 7 clicks, against 3 expected. Task 7: 2/4 | The sheet keeps two chips and drops the typed-preference flow. The deck's fix of editing the text in place (Change 2) stays in Figma, because there's no backend for typed preferences |
+| The Preferences screen and "Edit wording" confused people | Task 6: 7 clicks, against 3 expected. Task 7: 2/4 | The initial prototype kept two chips and left the typed-preference flow in Figma. The later MVP implementation adds the text field when the provider proxy is configured |
 | "Step-free" was overlooked, and "Fewer floor changes" was mistaken for wheelchair access | Task 8: 3/4 | The toggle is called "Wheelchair accessible", and any option that uses a stepped edge says "Not wheelchair accessible" (slide 14). The presets are named Fastest, Balanced and Stay Indoors, so none of them sounds like an accessibility setting |
 | "Path blocked" was hidden under "More", and two different "More" buttons showed different things | Task 13: 3/4, 8 clicks against 4 expected | Navigate has one visible "Something wrong?" button, which leads to "Path blocked" and then the step that's blocked (Changes 3 and 6). There's no second menu. Blocked edges draw in red, so it's clear the report took effect |
 | "End trip" was hidden in a menu | Task 17: 4 clicks, against 3 expected | "End trip" sits on the Navigate panel itself (Change 3). A single confirmation guards it, because the button is now easy to hit by accident |
@@ -424,8 +424,8 @@ The design follows `Usability Test Results.pptx`: four participants ran 17 tasks
 
 - **Detour preview (Change 6):** the deck shows the detour and its added time before the user confirms it. The app switches at once and shows the change in time as a notice, because rerouting now runs synchronously and Task 13 was already twice the expected clicks. That keeps a report at three taps (Something wrong?, Path blocked, the step), under the 4 clicks expected for Task 13, and still shows the new time.
 - **"Help" label:** slide 15 renames "More" to "Help", and the later Change 3 slide uses "Something wrong?". The app follows the later slide, which describes the reason the user is looking for it.
-- **Resume after reopening (Task 10, 4/4):** this tested well, but the app doesn't build it, since NAV-2 is deferred and the video is a controlled recording (section 13).
-- **Typed preferences (Tasks 6–7):** the deck's fix is shown in Figma only, as above.
+- **Resume after reopening (Task 10, 4/4):** the usability result came from a controlled recording (section 13). The app now implements NAV-2 trip restore; see the implementation notes in the architecture wiki.
+- **Typed preferences (Tasks 6–7):** the deck's text-editing fix was Figma-only in the prototype; the app now implements the typed preference field described above.
 
 ## Decided
 
