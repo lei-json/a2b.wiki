@@ -39,7 +39,7 @@ Each module below is a set of Trello cards, which hold the links to its code. Ea
 - [Session persistence and restore](https://trello.com/c/JhbyGUU8)
 - [Step-free routing](https://trello.com/c/IqxW0e9A)
 
-## Skeletal Product Code Review (11/17)
+## Skeletal Product Code Review (11/17/26)
 
 Each member is the primary owner of the modules listed under their name and the backup speaker for the owner(s) listed. File paths are relative to the repository root.
 
