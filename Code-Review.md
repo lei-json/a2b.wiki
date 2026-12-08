@@ -2,11 +2,11 @@
 
 ## MVP Code Review
 
-Each member is the primary owner of the Trello cards listed under their name, which hold the links to the code they are responsible for, and the backup speaker for the owner listed. Each card has a single owner.
+Each module below is a set of Trello cards, which hold the links to its code. Each module lists its primary owner and the backup speaker who answers if the owner cannot. Each card has a single owner.
 
 ### James
 
-**Backup speaker for:** Mahima
+**Backup speaker:** Mahima
 
 **Primary owner of these Trello cards:**
 - [North Campus building destinations](https://trello.com/c/uRJx7raP)
@@ -15,7 +15,7 @@ Each member is the primary owner of the Trello cards listed under their name, wh
 
 ### Mahima
 
-**Backup speaker for:** James
+**Backup speaker:** James
 
 **Primary owner of these Trello cards:**
 - [Packaging & versioning](https://trello.com/c/wrqDacD0)
@@ -23,7 +23,7 @@ Each member is the primary owner of the Trello cards listed under their name, wh
 
 ### Jason
 
-**Backup speaker for:** William
+**Backup speaker:** William
 
 **Primary owner of these Trello cards:**
 - [Weather context](https://trello.com/c/c7VGhxfk)
@@ -32,7 +32,7 @@ Each member is the primary owner of the Trello cards listed under their name, wh
 
 ### William
 
-**Backup speaker for:** Jason
+**Backup speaker:** Jason
 
 **Primary owner of these Trello cards:**
 - [Leg switching & static indoor guidance](https://trello.com/c/Rru8hi7s)
