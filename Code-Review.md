@@ -1,8 +1,49 @@
 # Code Review
 
+## MVP Code Review
+
+Each member is the primary owner of the Trello cards listed under their name, which hold the links to the code they are responsible for, and the backup speaker for the owner listed. Each card has a single owner.
+
+### James
+
+**Backup speaker for:** Mahima
+
+**Primary owner of these Trello cards:**
+- [North Campus building destinations](https://trello.com/c/uRJx7raP)
+- [BBB and EECS Graph Construction (indoor and outdoor)](https://trello.com/c/7p0llk7j)
+- [Trip exclusions](https://trello.com/c/wRp6CJ0G)
+
+### Mahima
+
+**Backup speaker for:** James
+
+**Primary owner of these Trello cards:**
+- [Packaging & versioning](https://trello.com/c/wrqDacD0)
+- [Outdoor GPS tracking & deviation](https://trello.com/c/tlZs0Xm4)
+
+### Jason
+
+**Backup speaker for:** William
+
+**Primary owner of these Trello cards:**
+- [Weather context](https://trello.com/c/c7VGhxfk)
+- [Provider integration & evaluation](https://trello.com/c/p4zAGNal)
+- [Natural-language preferences & lifetime](https://trello.com/c/IkGnLU7s)
+
+### William
+
+**Backup speaker for:** Jason
+
+**Primary owner of these Trello cards:**
+- [Leg switching & static indoor guidance](https://trello.com/c/Rru8hi7s)
+- [Session persistence and restore](https://trello.com/c/JhbyGUU8)
+- [Step-free routing](https://trello.com/c/IqxW0e9A)
+
+## Skeletal Product Code Review (11/17)
+
 Each member is the primary owner of the modules listed under their name and the backup speaker for the owner(s) listed. File paths are relative to the repository root.
 
-## James — Graph building, validation and route search
+### James — Graph building, validation and route search
 
 **Backup speaker for:** Mahima
 
@@ -31,7 +72,7 @@ Each member is the primary owner of the modules listed under their name and the 
 
 **Tests and data:** `tools/convert/tests/` (`test_validate.py`, `test_graph.py`, `test_align.py`, `test_outdoor.py`, `test_real_package.py`, `fixtures/`), `CostTests.swift`, `IndexTests.swift`, `CaseTests.swift`, `AcceptanceTests.swift`, `Support.swift`, `golden_path_ids.txt`, the `map/` folder, the bundled `a2b_map.sqlite` and floorplans
 
-## Mahima — Map data, directory, endpoints and map drawing
+### Mahima — Map data, directory, endpoints and map drawing
 
 **Backup speaker for:** James
 
@@ -58,7 +99,7 @@ Each member is the primary owner of the modules listed under their name and the 
 
 **Tests:** `test_write.py`, `test_checksum.py`, `tools/convert/tests/vectors/`, `EndpointResolverTests.swift`, `BuildingResolutionTests.swift`, `MapStoreTests.swift`, `BundledAssetTests.swift`, `SearchSuggestionTests.swift`, `ThinGPSTests.swift`
 
-## Jason — Ranking and route options
+### Jason — Ranking and route options
 
 **Backup speaker for:** William
 
@@ -83,7 +124,7 @@ Each member is the primary owner of the modules listed under their name and the 
 
 **Tests:** `Rank1PresetTests.swift`, `RankingTests.swift`, `RouteRankingEngineTests.swift`, `RouteScorerTests.swift`, `TradeoffExplainerTests.swift`
 
-## William — Navigation
+### William — Navigation
 
 **Backup speaker for:** Jason
 
