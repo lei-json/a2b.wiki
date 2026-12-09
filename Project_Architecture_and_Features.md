@@ -2,7 +2,7 @@
 
 ## Story Map
 
-![A2B Story Map: 39 features in Skeletal, MVP and two stretch-goal bands, across six user stages](https://github.com/lei-json/a2b/blob/master/A2B_Story_Map_Revised%20%281%29.png?raw=true)
+![A2B Story Map: 39 features in Skeletal, MVP and two stretch-goal bands, across six user stages](https://github.com/lei-json/a2b/blob/master/docs/wiki/story-map.png?raw=true)
 
 This page covers every Story Map feature that runs below the user interface: the campus map, the Route Finder, context-aware ranking, weather, typed preferences and the navigation session. The screens that sit on top of them are described on the [View UI/UX](View_UI_UX) page. Each section says what the feature does, how we built it and why, and links to the code that implements it. All code links are pinned to commit [`5be869f`](https://github.com/lei-json/a2b/tree/5be869fcab486de590e192cacd08f57ad4f4a7f0), so line numbers stay correct as the repository changes.
 
