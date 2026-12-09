@@ -1,441 +1,222 @@
-# A2B Native UI: Technical Implementation Proposal (Fourth Draft)
-
-Nov 6, 2026 · Based on `master` at `07979c2`, which includes PR #17 and PR #18. Updated after three technical reviews. Due in one week, so this draft keeps the app as simple as the video allows.
-
-<img width="1000" alt="A2B UX Flow Diagram" src="https://github.com/user-attachments/assets/22544624-f7b2-441c-8601-044f27b9705b" />
-
-## 1. Summary
-
-I propose a small SwiftUI app target that sits on top of the existing `RouteFinder` and `MapStore` packages. The backend keeps every navigation rule. The app adds four things:
-
-- one observable model that owns the trip
-- five screens derived from the trip's state
-- one custom map canvas in map metres
-- one location loop with a swappable source
-
-The app is a recorded, controlled demo for a grader. It covers the skeletal features, IOPE-A2, tap-to-advance and thin GPS, except "Elevator out", which has no data to run on. Everything else stays in Figma. Because of that, I've left out persistence, background tracking and a mode switch inside the app. No backend changes are planned.
-
-## 2. What exists today
-
-| Exists | Doesn't exist yet |
-|---|---|
-| `NavigationSession`, a value-type state machine with step progress, reroutes and arrival rules | An Xcode project, app target or `Info.plist` |
-| `planTrip`, which returns a session with ranked, explained options (at most 6 ms in my sampled trips) | Any SwiftUI code |
-| `Route` with `instructions`, `legs` and `geometry` | A map renderer |
-| `EndpointResolver`, including as-you-type `suggestions` | Screens and sheets |
-| `LocationFeed.live()`, `replay` and `simulatedWalk` | A tested live GPS run on a phone |
-| Bundled map and two floorplans, with OSM attribution text | |
-
-The package has compiled for iOS Simulator, but no iOS app has been built on it.
-
-## 3. Architecture
-
-```
-┌───────────────────────── A2B app target ─────────────────────────┐
-│                                                                  │
-│  Screens and sheets (SwiftUI)                                    │
-│  Home · Search · Route · Navigate · Arrival                      │
-│        │ read state, send intents                                │
-│        ▼                                                         │
-│  TripModel (@MainActor, @Observable)                             │
-│  origin · destination · preset · wheelchair · options            │
-│  session · latest fix · notice                                   │
-│        │                         │                               │
-│        ▼                         ▼                               │
-│  MapCanvas                 Location loop                         │
-│  draws MapScene + trip     live or replay, chosen at launch      │
-└────────┼─────────────────────────┼───────────────────────────────┘
-         ▼                         ▼
-┌───────────────────── existing Swift packages ────────────────────┐
-│  RouteFinder: NavigationSession · EndpointResolver · RouteSearch │
-│               RouteRankingEngine · LocationFeed                  │
-│  MapStore:    BundledMap · MapGraph · a2b_map.sqlite · floorplans│
-└──────────────────────────────────────────────────────────────────┘
-```
-
-**Project location:** the app goes at `app/A2B/`, with `app/RouteFinder` as a local package dependency, on a branch from `master`. It needs `NSLocationWhenInUseUsageDescription`, but no background location mode. Add `xcuserdata` and the app's `DerivedData` to `.gitignore`, and film with a Release build. The app forces light mode, since dark mode is cut.
-
-**Signing:** the project includes `Signing.xcconfig` with `#include?`, so a missing file doesn't break the build. That file is gitignored and holds `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`, because free Apple IDs may not be able to share one bundle ID. A tracked `Signing.example.xcconfig` shows the format.
-
-**`TripModel`:** `NavigationSession` is a struct with mutating methods, so the model holds one copy and every action goes through it:
-
-```
-intent:  session.mutatingCall(...)   → result or message → UI updates
-stream:  for await fix in source     → latest fix, then session.receive(fix)
-```
-
-**Keeping the leg in step:** after every session change, if `session.leg` and `currentRouteLeg.mode` disagree, `TripModel` calls `advanceLeg(to: currentRouteLeg.mode)`. They can disagree when a route's first step is a door: blocking a hallway from "Turn right, then enter GG Brown" gives a route starting at "Enter GG Brown Laboratory" with `session.leg` still outdoor, so the screen shows tap mode, `advanceStep()` throws, and GPS can't move the step either. This fix cleared all four hallways in testing, and each trip then tapped through to the final step.
-
-Every trip uses `Positioning(outdoor: true, indoor: false)`, which gives GPS outdoors and taps indoors. Presets are listed explicitly as Fastest, Balanced and Stay Indoors, not read from `Preset.allCases`, which also holds Avoid Bus. Fastest is preselected.
-
-**Failures:** rerouting runs synchronously, so the UI never sees the `rerouting` state and needs no loading screen for it. The app never calls `pause`, so it never sees `paused` either. Controls are enabled only when the session allows them, and any open sheet or dialog closes when the session's state changes, because automatic arrival can happen while one is open. If a call still throws, nothing has changed, so the app shows "That didn't work. Try again." and stays on the same screen. If the map fails to load at launch, the app shows a plain error screen, since it can do nothing without the map.
-
-**Name collision:** a bare `Edge` clashes between SwiftUI and `MapStore`, so write `MapStore.Edge` wherever it's needed.
-
-## 4. Screens and state
-
-The screen is derived from the trip, so the two can't disagree. Route depends on having a destination, not on having a session, because the first plan can fail and leave no session:
-
-```
-           ┌──────┐  tap "Where to?"  ┌────────┐
-    ┌─────▶│ Home │ ─────────────────▶│ Search │
-    │      └──────┘                   └───┬────┘
-    │                                     │ pick room or building
-    │                                     ▼
-    │ Back to Home                   ┌─────────┐ ◀─ preset, wheelchair,
-    ├─────────────────────────────── │  Route  │    start or destination
-    │                                └────┬────┘    change → replan
-    │                                     │ Go: session.start()
-    │                                     ▼
-    │ End trip: confirm, cancel()   ┌──────────┐ ◀─┐
-    ├────────────────────────────── │ Navigate │   │ undoArrival():
-    │                               └────┬─────┘   │ "Not here?
-    │                                    │         │ Continue directions"
-    │                                    ▼         │
-    │ Finish trip: finishArrival()  ┌─────────┐    │
-    └────────────────────────────── │ Arrival │ ───┘
-                                    └─────────┘
-
-no destination                  → Home or Search
-destination, session nil        → Route, with a message and "Change start"
-.planned                        → Route
-.started/.tracking/.deviated    → Navigate
-.arrived                        → Arrival
-.ended                          → clear the trip, start back to current location → Home
-```
-
-| Screen | What it shows | Backend calls |
-|---|---|---|
-| **Home** | Map, "Where to?", starting point | `resolve(fix:)`, handled as in section 6 |
-| **Search** | Live results, or "No matching rooms" | `suggestions(for:)` while typing; `resolve(roomID:)` or `resolve(buildingID:from:constraints:)` on a pick |
-| **Route** | Map plus one sheet: destination, options, explanations, presets, Preferences | `planTrip`, `selectOption`, `start` |
-| **Navigate** | Current step, steps left, time left, map, steps list, "Something wrong?", End trip | `advanceStep`, `advanceLeg`, `arrive`, `cancel`; `remainingInstructions` for the steps list |
-| **Arrival** | Destination, Finish, "Not here? Continue directions" | `finishArrival`, `undoArrival` |
-
-**Panels and sheets:** Home, Route and Navigate use a custom bottom panel over the map, because the attribution and camera need to know its height and an overlay can't sit on top of a native `.sheet`. Native `.sheet` is only for pickers and lists: search, start picker, Preferences, "Something wrong?", "Path blocked" and "I'm somewhere else". The steps list expands inside the step banner, as the board shows.
-
-**Search and start picking:**
-
-- **Filtering:** results show public rooms and GG Brown Laboratory. `suggestions` also returns Dow and all 14 private rooms, and a Dow building destination fails because Dow has no exterior doors.
-- **Submit:** pressing return picks the result if exactly one is visible, and otherwise leaves the list up. The app doesn't call `resolve(text:)`, because it bypasses this filter: "1156" would route to a private room.
-- **Start picker:** "Change start" and "Choose a room" open the same search as a sheet, with the same filter, and "Current location" as the first row. A start from an entrance is cut. Under `--start`, "Current location" means the fixed start point.
-- **Changing the destination:** the Destination row on Route reopens the search.
-- **Destination name:** a room shows as "Room 2114". A building comes back with no room, so `TripModel` keeps the name from the suggestion.
-
-**Planning and replanning:**
-
-- **When it runs:** a user change to the preset, wheelchair toggle, start or destination bumps a request ID, and `.task(id:)` calls `planTrip`. So does the first GPS start, for someone who picked a room before GPS resolved. Until then Route shows "Finding your location" with "Choose a start". Reverting after a failure doesn't bump the ID, so a rollback can't start a new plan.
-- **A GPS start stays fixed:** once resolved, it doesn't follow the user until they choose "Current location" again, so the routes on screen don't change while someone reads them.
-- **Late results:** the task checks `!Task.isCancelled` before writing, because a cancelled plan still returns a baseline-only result. Go is disabled while a plan runs, and a result is written only while the session is `.planned`.
-- **A failed replan:** whichever input changed goes back to its old value, the previous session stays, and the sheet shows `PlanFailure.message` until the user's next change. With no previous session, Route shows the message and "Change start".
-- **Building doors:** a building destination is resolved again whenever the start or wheelchair setting changes, passing the constraints, because the right door depends on both.
-- **Resolver results:** `.alreadyThere` shows "You're already here". `.unresolved` shows its `message`. With no start yet, a room destination shows "Choose a starting point".
-- **Wheelchair:** it sets `stepFree` only, not `minWidthM`. It's only offered before Go, because the session can't add the rule later.
-- **Selection after a replan:** it moves to the new top pick. A manual selection isn't kept.
-
-**On the Route sheet:**
-
-- **Not wheelchair accessible:** an option that uses any edge with `stepFree` false says so. The usability deck's slide 14 asks to "explicitly indicate when a route is not wheelchair accessible". The deck isn't on `master`, so that wording is quoted here. The app reads this from `path.halfEdges` and `graph.edges`.
-- **Avoid stairs:** this is a chip held in the view only, and it never reaches `Preference`. Sending it would turn one Fastest option into three. It stays unselected on camera.
-- **Typed preferences:** the MVP now shows an "In your own words" field in Preferences when the proxy URL is configured. The request applies to this trip; the model cannot change places or routes, and the UI does not ask clarification questions. See [the Preferences sheet](https://github.com/lei-json/a2b/blob/d6e8e84dcd3861103e64e921680b0d8f79857399/app/A2B/A2B/RouteScreen.swift).
-
-**Time format:**
-
-| Where | Format |
-|---|---|
-| Route options | m:ss, with explanations rounded to whole minutes by RANK-5 |
-| Time left while navigating | Whole minutes, or "Under 1 min" |
-| Reroute notice, under 30 s either way | "About the same time" |
-| Reroute notice, otherwise | "+N min" or "-N min" |
-
-**Navigate has two modes.** `currentRouteLeg.mode` is the only source for which mode to show:
-
-| | Outdoors (GPS) | Indoors (tap) |
-|---|---|---|
-| **Step moves by** | `session.receive(fix)` | `advanceStep()` |
-| **Step card** | Current step plus "Next: Turn left", from `remainingInstructions`; "Waiting for GPS" as below | Current step plus "Last confirmed: near 1370" once there is one |
-| **Main button** | "I'm inside" → `advanceLeg(to: .indoor)`, shown only when a later indoor leg exists | "I'm near 1370", using the step's `landmark`, or "Next step" if it has none |
-| **Second button** | "Reroute from here" | "I've arrived" on the final indoor leg |
-| **"I've arrived"** | Always shown on a route that ends outdoors | The only button on the final step, because `advanceStep` throws there |
-| **Map marker** | Live dot with accuracy ring | Last completed step, no live dot |
-
-**"Waiting for GPS"** shows on an outdoor leg when the session is still `.started`, or when the last fix is over 10 s old. A `TimelineView` refreshes it once a second, because no new fix arrives to trigger an update. Otherwise a poor signal looks like a frozen app: at 25 m accuracy, a whole walk stays on step 0.
-
-**Building trips:** on the East → GG Brown trip, GPS stops advancing at step 7 of 9, and with 4 s gaps between fixes the walk never arrives. "I've arrived" is therefore always available on these trips. `arrive(by:)` accepts it, and NAV-6 requires it. These trips have no indoor leg, so "I'm inside" doesn't appear. Showing it would switch GPS off with no way back.
-
-**Steps left:** the card shows "9 steps left", counting steps after the current one, including arrive, which is `remainingInstructions.count - 1`. At zero it shows "last step". The "I'm near" label repeats on some adjacent steps, including the first indoor tap, so a tap could look as if it failed. The step text and this count still change. A count of steps left also reads naturally after a reroute, where "Step 14 of 20" would jump to "Step 2 of 9".
-
-**Steps list:** tapping the step banner expands it to show the remaining steps. It's read-only, and it comes from a usability finding: only 2 of 4 participants completed Task 12, viewing the remaining directions.
-
-**End trip:** it asks "End this trip?" before calling `cancel()`, with "Keep navigating" as the way back.
-
-Display rules: hide any distance of 0 m, show `floorLabel` and never the level, and don't show step icons, because `kind` can disagree with merged text such as "Turn right, then turn left".
-
-**Known limit on undo:** undoing always lands on the final step, with no way to step back. Undoing from the start of the final indoor leg skips the remaining directions, so the video undoes from the last step.
-
-## 5. Map canvas
-
-There's one SwiftUI `Canvas` for both outdoors and indoors, with no MapKit. All coordinates are map metres (EPSG:32617), and there's no conversion back to latitude and longitude.
-
-```
- prepared once at launch             changes during the trip
-┌──────────────────────┐            ┌─────────────────────────┐
-│ MapScene             │            │ active route & stepIndex│
-│ · floorplan images   │            │ latest fix · exclusions │
-│   and metre bounds   │            │ camera                  │
-│ · outdoor path lines │            └───────────┬─────────────┘
-└──────────┬───────────┘                        │
-           └──────────────┬─────────────────────┘
-                          ▼
-              project points: metres → screen
-                          ▼
-   draw order: background → floorplans → outdoor paths
-   → blocked edges → walked route → route ahead → current step
-   → dot or last-step marker
-```
-
-- **Projection:** each point is projected into view coordinates, with y flipped in the math and not on the graphics context, which would mirror the images.
-- **Outdoor paths:** the app parses `edge.shape` itself for `outdoor` and `entrance_link` edges, since both are already public. Without `entrance_link`, the paths wouldn't connect to the doors. They draw above the floorplans, because the floorplans are largely opaque and some outdoor paths cross their bounds.
-- **Floorplans:** the app always draws both. Dow 2 and GGBL 1 are at the same level, at about 20 px per metre, and overlap by roughly 2.6 m. Check the connector crossing at full zoom.
-- **Blocked edges:** edges in `constraints.excludedEdges` draw in red, so the grader can see what a report did.
-- **Route styling:** each instruction's `edgeOccurrences` picks out its segments in `Route.geometry`. The current step draws last, so a double-back or "Head back" route can't hide it.
-- **Camera:** Home fits the whole map, Route fits the whole route, and Navigate fits the current and next steps, animating between them. It uses a minimum span, because door and connector steps can be under 1 m and the start and arrive steps have no geometry, and it leaves room for the sheet. The whole map is about 540 × 404 m, so the floorplan only becomes readable once Navigate zooms in.
-- **Attribution:** it's a SwiftUI overlay placed above the sheet, so it stays visible.
-- **Interaction:** there are no gestures in this draft, and pinch and drag are the first thing to add if time is left. Places are picked from lists, so the map needs no hit-testing or dropped pin.
-
-## 6. Location
-
-`TripModel` owns one location loop for the life of the app, because Home needs GPS before Go, and an undo needs it after arrival to re-arm outdoor arrival. NAV-1 says GPS starts at Go, so this is a deliberate difference for the demo. The session itself still ignores positions until Go. An `AsyncStream` splits its elements between consumers, so there's exactly one loop, and everything reads from it:
-
-```
-no launch argument          → LocationFeed.live(), from launch
---start x,y                 → fixed start, then replay from Go
---start x,y --walk name     → fixed start, then a recorded walk from Go
-                 │
-                 ▼
-   one loop in TripModel
-     ├─ log the fix, if logging is on
-     ├─ ignore it if older than 10 s
-     ├─ update the latest fix and the dot
-     └─ session.receive(fix)
-```
-
-The 10 s age check sits in the loop, so it covers Navigate as well as Home. Without it, one 10-minute-old fix near the door jumps a trip to step 9, and steps can't go back.
-
-- **Live video:** the main video is planned as live GPS, with replay as its fallback. Launch arguments are lost on a home-screen relaunch, which returns the app to live GPS, so replay clips must be started from Xcode.
-- **Replay:** with no walk file, `simulatedWalk` follows the active route, and a reroute restarts it on the new route. It doesn't restart after an undo. A recorded walk only matches its original route, so a reroute switches to `simulatedWalk`.
-- **Recording:** `--log-walk` makes the loop append each `LocationFix` as one JSON line to `Documents/walk-<time>.jsonl`, so a crash doesn't lose the walk. Xcode's Devices window downloads the app's container to get the file off the phone. `--walk name` reads `Documents/name.jsonl`. One real campus walk recorded early gives replay real GPS noise. In my simulation, 8 m of noise made steps appear up to 26 m early or occasionally skip.
-- **Live GPS testing:** an Xcode GPX route runs `live()` without walking. The package has no metres-to-latitude conversion, so a one-off script outside the app makes the GPX, using `pyproj` from the `tools/convert` environment. It's also worth walking up to a door and stopping on day 1, because the SDK header says live updates may pause until the user next moves, while NAV-6 needs a fix at least every 2 s. If they pause, "I've arrived" still works.
-
-**Getting a start from GPS on Home:** a 10 s timer starts once the permission prompt has been answered, and it stops when a start is chosen.
-
-| What comes back | What the app does |
-|---|---|
-| `.resolved` | Uses it as the start |
-| `.unresolved(.inaccurateFix)` | Keeps waiting |
-| `.selectRoom` | "Choose a room", with the room list |
-| Any other `.unresolved` | Shows its `message` and "Choose a room" |
-| No usable fix after 10 s | "Choose a room", because `LocationFeed.live()` stays silent on no signal |
-| Permission denied or approximate location | "Choose a room" at once, read from `CLLocationManager`'s `authorizationStatus` and `accuracyAuthorization`, because `LocationFeed.live()` hides both and neither produces a usable fix |
-
-**On a live take:** the app sets `isIdleTimerDisabled` during a trip, because the outdoor part has no taps and the phone would otherwise lock and stop GPS. If the app is backgrounded, fixes stop, the session stays as it is, and guidance carries on when it returns.
-
-## 7. Recovery flow
-
-This is the most complex path through the system:
-
-```
-"Something wrong?" → "Path blocked" → remaining steps that have edges
-                                               │ user picks a step
-                                               ▼
-      route.edgeIDs(of: step)  ──▶  session.reportUnavailable(
-                                      .edges(ids),
-                                      origin: see below)
-                                               │
-           ┌───────────────────────────────────┼─────────────────┐
-           ▼                                   ▼                 ▼
-      .switched                          .keptRoute(...)    .recorded etc.
-   new route is live at once;           banner with         banner with
-   notice from lastRerouteChangeMS;     result.message;     result.message
-   usesExcludedEdges → "Head back…"     old route stays
-```
-
-The list leaves out steps with no edges, such as start and arrive, because reporting one throws `emptyReport`. The origin is `currentStepOrigin` indoors. Outdoors it's the latest fresh fix through `resolve(reroutePoint:)`, falling back to `currentStepOrigin`, which can be up to 125 m behind the user.
-
-The Figma "Detour found / Use this route" preview goes away, because reroutes now switch immediately with a notice.
-
-**Notices and messages:** a reroute notice appears on every switch, lasts 5 s, and is replaced by any newer one. Other messages stay until the next tap.
-
-- **Choosing a location:** `.keptRoute(.noRoute)`, `.keptRoute(.noKnownOrigin)` and `.keptRoute(.unresolvedEndpoint)` have a "Choose location" button on their banner that opens "I'm somewhere else". IOPE-A3 says no route at all asks the user where they are.
-- **Already at the destination:** `.atDestination` keeps the route and shows its message with an "I've arrived" button. IOPE-A3 keeps the old route and still requires NAV-6, so it doesn't jump to Arrival.
-
-**"I'm somewhere else":** it has two sections.
-
-- **Rooms:** `routeLandmarks` without the destination, because picking the destination returns `.atDestination`. The chosen room goes through `resolve(roomID:)` and then `rerouteFromHere`.
-- **Doors ("Different door"):** the four GGBL doors, named as `suggestions` names them, such as "GG Brown Laboratory entrance near room 1596". The chosen door goes through `rerouteFromDoor`, using the entrance node's `refID`, and all four switched routes on the main trip. The IDs are never shown. This section is hidden on building trips, where every door returns "You're already at your destination".
-
-**"Reroute from here":** on an outdoor leg, it checks that the latest fix is accurate and fresh, then passes it through `resolve(reroutePoint:)` and `rerouteFromHere`. This is the only outdoor recovery on a live take, because outdoor steps only move forward and off-route detection is out of scope.
-
-| Result | What the app does |
-|---|---|
-| `.resolved` | Reroutes |
-| `.selectRoom` | Opens "I'm somewhere else" |
-| `.unresolved` | Shows its `message` |
-| No accurate, fresh fix | "Waiting for GPS. Try again in a moment." |
-
-**A mistake on camera:** there's no confirmation or undo for a report, no step back and no "I'm outside", since the video is scripted. An exclusion lasts for the trip, so ending the trip and retaking clears it. The video gets cut anyway, so outdoor and indoor parts can be filmed as separate takes.
-
-## 8. Skeletal coverage on video
-
-**Clips:**
-
-| Clip | Start | What it shows | Location |
+# View and UI/UX
+
+A2B's interface is built around one idea: **the map is the screen.** The map of North Campus, with the floor plans of Dow, GG Brown, BBB and EECS drawn into it, always fills the display. Each step of a trip is a panel that slides up over the bottom of the map. A student is usually walking with the phone in one hand, so the panel keeps every decision within thumb reach, while the map above it shows where the route goes. This page walks through the screens in the order a student meets them, explains why each one looks and behaves the way it does, and shows how our usability test changed the design.
+
+The SwiftUI code lives in [`app/A2B/A2B`](https://github.com/lei-json/a2b/tree/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B). All code links are pinned to commit `5be869f`, so line numbers stay correct as the repository changes.
+
+**Demo video:** [Final UI/UX demo](https://youtu.be/sfm7lipsZU8) &middot; **Prototype:** [Figma Make prototype](https://www.figma.com/make/MsigbktYPhQ312OYokOjoG/A2B-Campus-Navigation-Prototype?t=d1uEEdQcx1ckWGYF-20&fullscreen=1)
+
+## UX Flow
+
+<img width="1000" alt="A2B UX flow: every screen from opening the app to arriving, grouped into Open, Plan, Review, Navigate and Arrive" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/ux-flow.png?raw=true" />
+
+The flow is split into the five stages of a trip: **Open**, **Plan**, **Review**, **Navigate** and **Arrive**. Each phone is one screen, labelled with its screen ID (S0, S1, S2 and so on) and a milestone chip. Thick blue arrows are the main path through a trip, thin blue arrows are branches caused by the user's input or the trip's state, purple arrows are branches that only exist with a stretch goal, and dark chips are jumps to a screen far away on the diagram. Every map, route, room number and instruction in the diagram comes from A2B's real map data. The screens in the stretch-goal columns (bus trips and indoor positioning) were designed but not built. They are described at the end of this page.
+
+## Visual Design
+
+The palette is small on purpose. A single blue ([`brand`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/Theme.swift#L9)) marks everything the user can act on and the route itself. Green is kept for "you are making progress": the direction banner during guidance and the arrival screen. Red is kept for ending a trip and for failures, and a dark amber is used for accessibility warnings. The map is drawn in quiet greys and greens, so the route line is always the strongest thing on it. Every screen uses the same [`BottomPanel`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/Theme.swift#L55), with the same corner radius, margins and button heights. We built our own panel rather than using a native sheet because the map camera needs to know the panel's height. The camera frames the route in the part of the map the panel leaves visible, so the route is never hidden behind the controls.
+
+The [`RootView`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/A2BApp.swift#L41) layers the current screen's panel over the map and switches between the five screens as the trip moves along. The [camera framing](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/A2BApp.swift#L192) changes with the stage. Home shows the whole mapped area, Review fits the whole route, and Navigate zooms in to the current and next step, which is the only scale at which the floor plans are readable. The user can pinch and drag the map at any time, and a Recenter button brings it back. The camera also recentres on its own when the step changes, the way other navigation apps do. The OpenStreetMap credit sits just above the panel on every screen, as the licence requires.
+
+---
+
+## 1. Open: Starting a Trip
+
+<img width="1000" alt="Flow 1, starting a trip: the Start, Home, no-GPS fallback and Resume trip screens" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-01.png?raw=true" />
+
+**Start (S0).** The [first question](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L170) the app asks is "Where are you starting?", with two choices: **Outdoors** (find me with GPS) or **Indoors** (choose the room I'm in). We ask this before anything else because GPS is unreliable inside buildings. A fix taken inside GG Brown can be off by tens of metres, and a route that starts in the wrong hallway is worse than no route at all. Asking first means nobody relies on GPS indoors by accident. Choosing Indoors goes straight to the room picker.
+
+**Home (S1).** The [home panel](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L21) holds a single large "Where to?" field and a small "From Current location" line underneath, which the user can tap to change the start. The map above shows the whole mapped area with the user's position. We kept Home to one action because almost every trip begins with choosing a destination.
+
+**No GPS fallback (S1b).** If GPS can't produce a usable fix within 10 seconds, or the fix is less accurate than 20 m, the panel [changes to "We can't find your location"](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L80) with one button: **Choose a room**. The app never guesses a start from a bad fix. It tells the user why it needs help and offers the one action that gets them moving.
+
+**Resume trip (S1a).** If the app was closed in the middle of a trip within the last two hours, Home shows a [Resume trip row](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L57) under the search field, with the destination and the time left. One tap [restores the trip](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L585) at the step where it was left. Picking a new destination discards the saved trip instead. Students often lock their phone or switch apps between classes, so losing the trip would mean planning it again. In testing, all four participants resumed a trip after reopening the app (Task 10) with the expected three taps.
+
+## 2. Plan: Choosing Where to Go
+
+<img width="1000" alt="Flow 2, selecting a location: search results for rooms and buildings, and the route preview" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-02.png?raw=true" />
+
+**Search (S2).** Tapping "Where to?" opens a [search sheet](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L92) with the keyboard already up. Results update as the user types. A room shows as "Room 2114" with its building's full name underneath, and a building shows its name with the word "Building". Search matches room numbers, building codes, full names and nicknames, so "dow 21", "2114" and "GG Brown" all find what the student means ([`searchResults`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L289)). Pressing Return picks a result only when exactly one matches, so the app never silently chooses between two rooms with the same number. When nothing matches, the list says "No matching rooms" instead of going blank (S2a).
+
+**Choosing a start (S2c).** The same sheet doubles as the start picker. Its first row is "Current location", followed by the same room search. One component for both keeps the behaviour identical. A student who has learned how to find a destination already knows how to find a start.
+
+<img width="1000" alt="Flow 3, handling location issues: a start off the mapped area and an estimated indoor start" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-03.png?raw=true" />
+
+**Location problems.** When the start or destination can't be used, the [route panel turns into a failure panel](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L48). It states the problem in plain words, such as "No route from here fits your accessibility settings" or "You're already here", and offers **Change start**, **Change destination**, and a way back to the previous route if there was one. Every failure has a way out on screen. The two other screens in this flow, a start outside the mapped area (S2d) and an estimated indoor start (S2e), belong to the stretch goals and are design only.
+
+## 3. Review: Comparing Routes
+
+<img width="1000" alt="Flow 4, comparing routes: Fastest, Balanced and Stay Indoors options with weather reasons" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-04.png?raw=true" />
+
+The [Route screen](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L29) is where A2B's main feature, context-aware routing, becomes visible. The map draws the selected route across buildings and floors. The panel is ordered from the most important information to the least:
+
+1. **Summary.** The [trip time](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L129) in large type, then the time spent outside and the arrival time, then a **"Why:"** line that explains the selected route in numbers, such as "Rain now: +1 min, 3 min less outside". The [explanation](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L155) comes from fixed templates filled in with the route's own measurements, never from a language model, so it can't contradict the route.
+2. **Presets.** [Three buttons](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L169), **Fastest**, **Balanced** and **Stay Indoors**, choose what matters most. The active one is filled in blue. When bad weather has produced alternatives without the user asking, Balanced shows as selected, because that's how the alternatives were ranked.
+3. **Options.** Each route is a [card](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L218) titled **Recommended**, **Fastest**, **All indoors** or **Alternative**, with its time and a one-line trade-off. Tapping a card selects it and redraws the route on the map. When there is nothing to compare, the baseline appears alone as "Fastest route".
+4. **Start, destination and Preferences.** These are listed below the options because they are set already and rarely change at this point.
+5. **Go.** A full-width button at the very bottom, where the thumb rests.
+
+The order follows the questions a student asks: how long will this take, and what do I give up for it? Time and the trade-off therefore come first. The baseline route is on screen the moment the destination is chosen, and the alternatives appear when ranking finishes, so the user can press Go at any moment without waiting.
+
+### Route Preferences and Accessibility
+
+<img width="1000" alt="Flow 5, route preferences and accessibility: the Route preferences sheet, a typed preference applied, and wheelchair-accessible routing" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-05.png?raw=true" />
+
+The [Preferences button](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L79) opens the [Route preferences sheet](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L272). The button also names the settings that are active, for example "Preferences &middot; Keeping you indoors &middot; Wheelchair accessible", so a route that changed has a visible cause. The sheet holds two things:
+
+- **"In your own words."** A [text field](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L312) where the student types what they want, such as "keep me indoors, it's cold". Example phrases sit underneath. When the user taps **Apply Changes**, the route screen shows "Reading your preference" while a language model [turns the text into a preset and modifiers](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L376), and the routes re-rank. The user's own words stay in the field, so changing the preference means editing the text and applying again. If the service doesn't answer, the previous preference stays in place and the preset buttons still work.
+- **Wheelchair accessible.** A [switch](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L402) described as "Uses accessible entrances, ramps, and elevators. Never stairs." It is a hard rule: every option obeys it, and if no route qualifies the app says so instead of quietly falling back to one with stairs. When it is off, any option that uses stairs carries an amber [**"Not wheelchair accessible"**](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L235) label.
+
+Both parts of this sheet were redesigned after testing. The previous version had a separate "Edit wording" step, "Did you mean&hellip;?" suggestions, and a switch labelled "Step-free route". See [Change 2](#change-2-simplified-route-preferences).
+
+## 4. Navigate: Following Directions
+
+<img width="1000" alt="Flow 7, following directions: outdoor step, indoor step, final leg and the expanded steps list" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-07.png?raw=true" />
+
+The [Navigate screen](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L5) splits guidance into a green banner at the top and a panel at the bottom. The map between them zooms in to the current step, shows only that step's floor plan, and marks the route already walked.
+
+**The direction banner.** The [banner](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L53) shows the current instruction in large type, such as "Turn left toward room 1370", with its distance and floor label. Outdoors it also shows the next step. Tapping the banner [expands it into the list of remaining steps](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L101). The list used to be a separate Directions tab that half our testers never found ([Change 5](#change-5-simplified-directions)). If GPS goes quiet outdoors, the banner says "Waiting for GPS" instead of showing a position that is out of date.
+
+**The bottom panel.** The [panel](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L117) shows the time and steps left in large type, with an **End trip** button in red at the top right. Under them are the buttons for the current leg. The buttons depend on where the user is:
+
+- **Outdoors** ([buttons](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L187)), GPS moves the steps along by itself. The buttons are **I'm inside**, which overrides automatic entrance detection, **Reroute from here**, and **I've arrived** when the destination is outdoors.
+- **Indoors** ([buttons](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L201)), GPS isn't trusted, so the user moves through the steps by tapping. The main button names a landmark the user can check, **I'm near 1370**, instead of a generic "Next". A room number is something a student can read off the wall, so the tap confirms where they are, not just that they want the next line of text. **I'm outside** and **I've arrived** appear when they apply.
+- **Last confirmed: near 1370.** Indoors, the panel shows the [last checkpoint the user confirmed](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L137), and the map shows a marker there instead of a moving dot. The app only knows the last step confirmed indoors, so showing a live-looking dot would claim more than it knows. Post-test responses showed this distinction needed to be clearer ([Change 7](#change-7-clearer-indoor-navigation)).
+
+**Off route and a different door.** When GPS shows the user has walked away from an outdoor route, the banner switches to "Off route &middot; Finding a new route from here&hellip;" and the step buttons are hidden until the new route arrives (S4i). When GPS puts the user next to a door of the destination building that isn't on the route, the panel asks ["Did you go in a different door?"](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L159) with **Yes, reroute from this door** and **No, keep my route** (S4j). After any reroute, a short notice states how much time it added, for example "Route updated. +1 min".
+
+**Ending a trip.** **End trip** asks for [confirmation](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L37) ("End this trip?" with **End trip** and **Keep navigating**), because one accidental tap would throw away the trip. We used an alert rather than an action sheet because iOS 26 shows an action sheet as a popover that hides its cancel button. While guidance is on screen, the phone doesn't auto-lock.
+
+### Something Wrong? Fixing Your Location and Blocked Paths
+
+<img width="1000" alt="Flow 8, fixing your location: I'm somewhere else lists nearby rooms and doors" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-08.png?raw=true" />
+
+<img width="1000" alt="Flow 9, reporting a blocked path: choose the blocked step, then the rerouted route or a kept route" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-09.png?raw=true" />
+
+Every problem during a trip starts from one place: the **Something wrong?** link at the bottom of the Navigate panel. It opens a [sheet with two choices](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L219):
+
+- **I'm lost** opens [I'm somewhere else](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L283) (S4g). It lists the rooms along the route as landmarks, and the doors of the destination building under "Different door". Picking one [reroutes from there](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L763). We list nearby landmarks rather than a full room search because someone who is lost can see the room numbers around them, but doesn't know which of 200 rooms to search for. All four testers corrected their location with the expected four taps (Task 14).
+- **Path blocked** asks ["Which step is blocked?"](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L240) and lists the remaining steps, numbered. Tapping one [reports that part of the route](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L731) and reroutes around it straight away (S4e). The blocked section stays excluded for the rest of the trip. If there's no other way, the route is kept and the panel says "Every way from here passes something you reported blocked. Keeping your current route." (S4f). Students describe a blockage by where it is on their route ("the hallway after the stairs"), not by a map ID, so the list uses the steps they are already reading. This flow replaced a "Path blocked" item hidden in a More menu that one tester never found ([Change 3](#change-3-simplified-navigation-controls) and [Change 6](#change-6-clearer-blocked-path-reporting)).
+
+## 5. Arrive
+
+<img width="1000" alt="Flow 11, completing the trip: You've arrived, Not here? Continue directions, and automatic arrival outdoors" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-11.png?raw=true" />
+
+The [arrival screen](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L204) says **You've arrived** in large green type with the destination's name, a **Finish trip** button, and a secondary button, **Not here? Continue directions**. For an outdoor destination, arrival is detected automatically once GPS has kept the user within 15 m of it for five seconds (S6a). For a room, the student confirms with I've arrived, because the app can't see that they are at the right door. If they confirmed too early, Not here? Continue directions [puts them back on the last step](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/TripModel.swift#L551) without replanning. This button used to say "Resume directions", which one tester read as "start over" ([Change 4](#change-4-clearer-arrival-and-recovery)).
+
+## The Map
+
+[`MapCanvas`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/MapCanvas.swift#L79) draws the whole map in a single SwiftUI `Canvas`. From the bottom up, it draws the building outlines, the georeferenced floor-plan images, the outdoor paths, the building labels, any blocked sections in red, the route, and finally the user's position or last checkpoint. During guidance the route is drawn in three colours: grey for the part already walked, blue for what is left, and green for the current step, drawn last so a route that doubles back can't hide it. It is drawn by us rather than with MapKit because MapKit has no indoor floor plans for these buildings, and the route has to sit precisely on hallways that only exist in our own map data. During guidance only the current floor's plan is drawn, so a route that changes floors never shows two plans stacked on top of each other. Building labels show only when zoomed out, where they help orient the user. When zoomed in, they would cover the floor plans' own room numbers. The [`MapScene`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/MapCanvas.swift#L7) is prepared once at launch, so nothing is decoded while the map is moving.
+
+## Designed but Not Built
+
+The UX flow also includes screens for the two stretch goals. They exist in the Figma prototype only.
+
+<img width="1000" alt="Flow 6, transit options: walk or bus, walk to the stop, and the bus ride" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-06.png?raw=true" />
+
+**Walk or bus (S3f, S4k, S4l).** A route option that combines walking with a Magic Bus ride, guidance to the stop, and a ride screen that warns before the user's stop.
+
+<img width="1000" alt="Flow 10, indoor positioning and ending a trip: live indoor position, a missed turn, and the end-trip confirmation" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/flow-10.png?raw=true" />
+
+**Indoor positioning (S2e, S4m, S4n, S6b).** An estimated position from the phone's motion sensors, a "Fix my location" step for when it drifts, missed-turn detection, and automatic arrival indoors. The End-trip confirmation in this flow is built. The indoor positioning screens are not.
+
+---
+
+## Usability Testing
+
+### Method
+
+We ran a moderated usability test on the Figma prototype with four participants. Each session had one teammate running the test and another recording it. Participants were given 17 tasks covering the whole trip: finding a route, understanding and choosing between options, setting preferences and accessibility, following directions, recovering when something goes wrong, and arriving. For each task we counted the taps taken against the expected number, and whether the participant finished. A short questionnaire followed each session.
+
+| Tester | Recorder | Participant | Recording |
 |---|---|---|---|
-| Main trip | (276335, 4685821) → DOW-2114 | The full trip, navigated on **Fastest**: 3:43, with 1:48 outside | Live, with replay as fallback |
-| Wheelchair | (276183, 4685858) → DOW-2114 | 1:27 becomes 1:56 | Replay, Route screen only |
-| Stay Indoors | (276212, 4685980) → GGBL-1010 | Top pick changes from 7:19 with 5:09 outside to 8:04 with 4:25 outside | Replay, Route screen only |
-| Outdoor arrival | (276183, 4685848) → GG Brown Laboratory | A 0:39 walk ending in automatic arrival at the door, then undo | Replay at normal speed |
+| James | William | P1 | [Video](https://youtu.be/qb2ASQjUHE8) |
+| James | William | P2 | [Video](https://youtu.be/VbicNDmnNto) |
+| Mahima | Jason | P3 | [Video](https://youtu.be/5yRgMZKaseQ) |
+| Jason | Mahima | P4 | [Video](https://youtu.be/cpCadkB6k9Y) |
 
-**Why this main start:** the first draft's east start sits at the map's edge, takes 7:17, and 19 of 81 nearby points fail when GPS drifts. This start has 3 of 81 fail, and all the points that resolve keep the 1540 step. In exchange, Balanced shows two options there, and wheelchair fails, which already has its own clip. It hasn't been checked on site.
+Highlights from all four sessions: [best-of moments](https://youtu.be/Xd79jX1vZ1w). Timestamps below refer to this video.
 
-**Outdoor arrival speed:** replay above about 2× never arrives, because time inside the radius falls under 5 s.
+### Quantitative Results
 
-**The video has a 7-minute limit.** The main trip now nearly fits uncut, but the budget below still trims the walking. The script should keep the moments that show something changing: the first GPS step, a turn with its "Next:" line, and "I'm inside". A starting budget, to adjust once the Figma section is planned:
+Average taps count successful attempts only and are rounded.
 
-| Part | Time |
-|---|---|
-| Search, Route and presets | 1:00 |
-| Outdoor walk, cut down | 0:45 |
-| Indoor steps, block, reroute, arrive and undo | 1:30 |
-| The three extra clips, about 20 s each | 1:00 |
-| Figma mockups for everything else | 2:30 |
-| Margin | 0:15 |
+| Task | Description | Expected taps | Average taps | Completed |
+|---|---|---|---|---|
+| 1 | Find route to EECS 1005 | 3 | 4 | 3/4 |
+| 2 | Explain recommended route | 1 | 1 | 3/4 |
+| 3 | Identify buildings and floors | 0 | 0 | 4/4 |
+| 4 | Select fastest route | 2 | 2 | 3/4 |
+| 5 | Select more-indoor route | 2 | 2 | 3/4 |
+| 6 | Set indoor route preference | 3 | **7** | 4/4 |
+| 7 | Edit preference wording | 3 | 3 | **2/4** |
+| 8 | Find wheelchair-accessible route | 2 | 2 | 3/4 |
+| 9 | Start recommended route | 4 | 4 | 4/4 |
+| 10 | Resume trip after reopening app | 3 | 3 | 4/4 |
+| 11 | Identify last confirmed location | 0 | 0 | 4/4 |
+| 12 | View remaining directions | 2 | 2 | **2/4** |
+| 13 | Report blocked path and reroute | 4 | **8** | 3/4 |
+| 14 | Correct current location | 4 | 4 | 4/4 |
+| 15 | Complete trip and confirm arrival | 2 | 3 | 4/4 |
+| 16 | Resume directions after arrival | 1 | 1 | 3/4 (one gave up after 22 taps) |
+| 17 | End trip early | 3 | 4 | 4/4 |
 
-The Figma mockups come from the same board as the UX flow diagram, which holds every MVP and stretch screen.
+Overall, **57 of 68** task attempts succeeded, and **8 of 17** tasks were completed by every participant. Starting a trip, resuming one, correcting a location and ending a trip all went to plan. The problems clustered in five places: preferences (Tasks 6 and 7), accessibility (Task 8), finding the remaining directions (Task 12), reporting a blocked path (Task 13), and recovering after arrival (Task 16).
 
-On the main trip, the script shows Fastest, taps Balanced to show the options, then goes back to Fastest before Go. The script depends on navigating Fastest, because the 1540 step is on that route. It shouldn't quote exact times for the live take, because they change with where the walk starts: nearby starts range from 3:13 to 4:40. A rehearsal should settle where to stand.
+### What We Learned
 
-| Skeletal feature | Where the grader sees it |
-|---|---|
-| VCN-1–3, CX-1 | Indoor corridors and outdoor paths on the route line, over the floorplans |
-| VCN-4, IOPE-1 | Typing "dow 21", picking 2114, and a query with no match |
-| IOPE-2, IOPE-3 | Route line, time, outside time |
-| IOPE-4 | Step text, including "the same level as GG Brown Laboratory floor 1" |
-| RANK-1, RANK-2 | Fastest gives one route, Balanced gives two, Stay Indoors changes the top pick in its clip |
-| RANK-3, 4, 6 and RANK-5 | Option order and "about the same time, 1 min less outside" |
-| NAV-1 | Plan → Go → steps → arrive → finish |
-| IOPE-A3 (with IOPE-A2) | Tap to "Turn right toward room 1540", block it, see it turn red, and read the notice. "Different door" and "I'm somewhere else" are also real. "Elevator out" is **Figma only**, because the map has no elevators |
-| NAV-6 | "I've arrived" on the last step of the main trip, plus automatic GPS arrival in the outdoor arrival clip |
+- **Preferences.** The difference between typing a preference, seeing how the app read it, and editing it was not clear. Everyone managed to set an indoor preference, but it took more than twice the expected taps. Only half could change the wording afterwards, because "Edit wording" was a separate step they didn't expect.
+- **Accessibility.** Several participants missed the "Step-free" switch, and some chose the "Fewer floor changes" route believing it was the wheelchair-accessible one. Our wording told people what the route avoids, not who it is for. Worse, it let them believe a route was accessible when it wasn't.
+- **Navigation controls.** The Navigate screen had two different "More" buttons that opened different menus. "Path blocked" was hidden in one of them, so the action a student most needs when something goes wrong was the hardest to find.
+- **Arrival recovery.** One participant read "Resume directions" as "restart the trip" and spent 22 taps trying to get back on track.
+- **Indoor navigation.** Questionnaire answers showed participants weren't sure how the app knew where they were indoors. The interface didn't separate "the last place you confirmed" from live tracking clearly enough.
 
-## 9. Backend changes
+### Changes Made
 
-None are planned. `graph.edges` and `edge.shape` are already public, and the rest lives in the app, so no CI run is needed and the Trello line ranges don't move.
+Each change below links the finding to what we changed and where it is in the code. The left image is the prototype that was tested, and the right image is the redesign.
 
-## 10. Build order
+#### Change 1: Simplified Route Planning
 
-| Day | Work | Done when |
-|---|---|---|
-| 1 | Xcode project, `.gitignore`, `TripModel`, map loading, location loop, `--start`, logger, written video script | A Release build on a phone shows a live fix, the GPX route runs, the door-stop test is done, and one real walk is recorded |
-| 2–3 | Map canvas with floorplans, paths, attribution | Both floorplans align; route draws over them |
-| 2–3 | Search and Route screens, including failed replans | Main trip shows correct options for all three presets; Wheelchair from a failing start keeps its message |
-| 3–4 | Navigate in both modes, steps list, End trip confirmation, Arrival and undo | A trip finishes using the recorded walk and taps, and returns to Home |
-| 4–5 | Something wrong?, messages, reroute notice, blocked edges | The hallways used in the video behave as listed |
-| 5 | Full live trip on campus | Live GPS advances steps and reaches the door |
-| 6 | Light polish against section 14, on-site rehearsal | Video script runs with no bugs |
-| 7 | Buffer | App is ready for the team to film |
+<img width="260" alt="Before: route schematic with Why this route, Other routes and Preferences as separate rows" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-1-before.png?raw=true" /> <img width="260" alt="After: one map-based route panel with time, explanation, options, start and destination" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-1-after.png?raw=true" />
 
-The two day 2–3 items can run in parallel once day 1 lands, since the canvas only needs the route and step index. Day 1 must also confirm that the filming phone runs iOS 26, which the package requires.
+Tasks 1, 4 and 5 (finding a route, and choosing the fastest or the more-indoor option) each had one participant who didn't finish. The tested design spread route planning across a schematic diagram, a "Why this route?" row, an "Other routes" page and a "Preferences" row. We merged them into [one map-based Route panel](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L29). The real route is drawn on the map, every option is visible at once, and the "Why" explanation is always shown rather than behind a tap.
 
-**Cut for time:** starting from an entrance, dark mode, map gestures, building outlines, confirming or undoing a blocked report, step back, "I'm outside", keeping the walked route on the map after a reroute, and any CI for the app. "Elevator out" is cut from the app and shown in Figma.
+#### Change 2: Simplified Route Preferences
 
-## 11. Testing
+<img width="260" alt="Before: Route preferences with a Step-free route switch and a Set preference button" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-2-before.png?raw=true" /> <img width="260" alt="After: In your own words field, Wheelchair accessible switch and Apply Changes" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-2-after.png?raw=true" />
 
-The backend keeps its 263 tests. The app gets one test: a headless run of the main trip's video script through `TripModel`, using `simulatedWalk`, in a unit test target hosted by the app and run on the simulator. The script itself is also run by hand after each day's work, and on a phone from day 5. `route.yml` only watches backend paths, so CI won't cover app changes.
+Task 6 took 7 taps against 3 expected, only 2 of 4 participants finished Task 7, and Task 8 showed the step-free option being missed (best-of 1:36, 2:34 and 3:14). We removed "Edit wording" and the "Did you mean: More Indoors?" suggestions. The typed preference now [stays in the field and is edited in place](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L293), and the app interprets it automatically. "Step-free route" became [**Wheelchair accessible**](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L283), with a description of what it guarantees. Any option that isn't accessible now [says so explicitly](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/RouteScreen.swift#L235), so "Fewer floor changes" can no longer be mistaken for an accessible route.
 
-## 12. Filming notes
+#### Change 3: Simplified Navigation Controls
 
-- **Screen capture:** decide between iOS Screen Recording and a tethered phone through QuickTime, and test it during rehearsal.
-- **Permission prompt:** grant location before filming, so it doesn't appear on camera.
-- **Daylight and doors:** check mid-November sunset and building door hours before choosing a time.
-- **Signing:** an app signed with a free Apple ID expires after 7 days, so rebuild it just before filming.
+<img width="260" alt="Before: Navigate screen with a top More button, Directions and More rows" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-3-before.png?raw=true" /> <img width="260" alt="After: green direction banner, End trip button and a Something wrong? link" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-3-after.png?raw=true" />
 
-## 13. Risks
+Two "More" buttons with different contents confused participants (best-of 0:00), and Task 13 took 8 taps against 4 expected, with one participant not finishing. We removed the duplicate controls. **End trip** [moved onto the main panel](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L125), and every kind of trouble now starts from one visible [**Something wrong?**](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L148) link. The usability report proposed renaming More to "Help". We chose "Something wrong?" instead, because it describes the situation the user is in rather than the kind of menu.
 
-| Risk | Response |
-|---|---|
-| Live GPS has never run on a phone | Test on day 1; replay is the fallback |
-| Live updates may pause when standing still | Door-stop test on day 1; "I've arrived" always works |
-| Outdoor turns show about 10–13 m late | "Next:" line; rehearse |
-| A landmark sits behind a wall, because it's straight-line nearest | Check the steps used in the video |
-| Stepped paths and the main trip haven't been walked | Walk them before filming |
-| Xcode project merge conflicts | Use folder-synced groups, and keep signing settings out of commits |
-| Trip restore fails on relaunch or a map update | Verify Continue, Start over, fresh outdoor GPS, saved indoor step, and changed-map behavior on an iPhone |
-| Weather or building hours on filming day | Keep replay ready |
+#### Change 4: Clearer Arrival and Recovery
 
-## 14. Visual design
+<img width="260" alt="Before: arrival with a Resume directions action" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-4-before.png?raw=true" /> <img width="260" alt="After: You've arrived with Finish trip and Not here? Continue directions" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-4-after.png?raw=true" />
 
-**Source of truth:** the [A2B UX Flow Diagram](https://www.figma.com/design/dL3q8eDGYOGudtxtPdOehU) board in Figma, which has every screen by ID, such as S3 and S4a. The older Figma Make prototype is superseded: it still has the detour preview and fictional rooms. Where the board and this proposal differ on behavior, this proposal wins. Bus and indoor-position screens aren't built in the app.
+In Task 16, one participant gave up after 22 taps because "Resume directions" sounded like starting over (best-of 3:42). The button now reads [**Not here? Continue directions**](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/HomeAndSearch.swift#L214). It names the situation ("not here") and the result ("continue"), so the user knows they won't lose their place.
 
-These values come from the prototype's stylesheet, which the board uses, so the app doesn't need Figma open:
+#### Change 5: Simplified Directions
 
-| Token | Value |
-|---|---|
-| Font | SF Pro (the system font) |
-| Blue, soft blue | `#0877EF`, `#EAF4FF` |
-| Step banner green, success green | `#15995E`, `#16A066` |
-| Text, muted text | `#18212F`, `#667085` |
-| Lines, control surface | `#E5E8EC`, `#F3F5F7` |
-| Warning, danger | `#8A5A00`, `#C9342F` |
-| Map background, path, path edge | `#EDF0EB`, `#FFFFFF`, `#D5DBD7` |
-| Screen margin | 18 pt |
-| Radius: panel, button, option | 26, 14, 12 pt |
-| Step banner | 10 pt from the sides, 18 pt radius, 17 pt bold step text |
-| Route time, time left | 40 pt bold, 30 pt bold |
-| Main button height | 51 pt on Route, 47 pt on Navigate |
+<img width="260" alt="Before: a separate Directions page listing every step" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-5-before.png?raw=true" /> <img width="260" alt="After: the direction banner expanded into the remaining steps" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-5-after.png?raw=true" />
 
-## 15. Usability evidence
+Only 2 of 4 participants could find the remaining directions in Task 12 (best-of 4:32). They looked at the current instruction, not at a separate Directions tab. We removed the tab and made the [direction banner expand into the step list](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L101) when tapped. The list now opens from the place people were already looking.
 
-The design follows `Usability Test Results.pptx`: four participants ran 17 tasks on the Figma Make prototype. 57 of 68 attempts succeeded, but only 8 of the 17 tasks were completed by every participant. Each problem below comes from the deck's task table or its "Changes to UI/UX Design" slides, numbered here as Change 1–7.
+#### Change 6: Clearer Blocked-Path Reporting
 
-**Findings that shaped the app:**
+<img width="260" alt="Before: Path blocked form with a suggested start and suggested blocked passage" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-6-before.png?raw=true" /> <img width="260" alt="After: a detour found with the added time" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-6-after.png?raw=true" />
 
-| Finding | Evidence | Decision in this proposal |
-|---|---|---|
-| Finding, comparing and choosing routes took too many steps | Tasks 1, 4 and 5: 3/4 each. Task 1 took 4 clicks, against 3 expected | Route is one map with one sheet holding options, explanations and presets (Change 1). Fastest is preselected, so Task 1 needs no preset tap |
-| The Preferences screen and "Edit wording" confused people | Task 6: 7 clicks, against 3 expected. Task 7: 2/4 | The initial prototype kept two chips and left the typed-preference flow in Figma. The later MVP implementation adds the text field when the provider proxy is configured |
-| "Step-free" was overlooked, and "Fewer floor changes" was mistaken for wheelchair access | Task 8: 3/4 | The toggle is called "Wheelchair accessible", and any option that uses a stepped edge says "Not wheelchair accessible" (slide 14). The presets are named Fastest, Balanced and Stay Indoors, so none of them sounds like an accessibility setting |
-| "Path blocked" was hidden under "More", and two different "More" buttons showed different things | Task 13: 3/4, 8 clicks against 4 expected | Navigate has one visible "Something wrong?" button, which leads to "Path blocked" and then the step that's blocked (Changes 3 and 6). There's no second menu. Blocked edges draw in red, so it's clear the report took effect |
-| "End trip" was hidden in a menu | Task 17: 4 clicks, against 3 expected | "End trip" sits on the Navigate panel itself (Change 3). A single confirmation guards it, because the button is now easy to hit by accident |
-| The Directions tab was overlooked | Task 12: 2/4 | No tab. Tapping the step banner expands the remaining steps (Change 5). Outdoor steps also show "Next: Turn left", so the next step can be read without opening anything |
-| "Resume directions" read as restarting the trip | Task 16: 3/4, and one participant gave up after 22 clicks | The button on Arrival says "Not here? Continue directions" (Change 4), and it returns to the last step without replanning |
-| Participants didn't know how the app knew where they were indoors | Post-test questionnaire | Indoors there's no live dot, only a marker on the last completed step. The card says "Last confirmed: near 1370", and the button says "I'm near 1370", so it's clear that a tap moves the step. Outdoors, "Waiting for GPS" shows when there's no fresh fix. The map draws the real floorplans in place of the prototype's schematic (Change 7) |
+The tested "Path blocked" form asked users to confirm a suggested start and a "suggested blocked passage", in terms that meant little to them. The redesign asks [**Which step is blocked?**](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L240) and lists the user's own remaining steps. The redesign mockup asked users to confirm the detour ("Use this route") before switching. In the built app, choosing a step reroutes straight away and then shows the added time ("Route updated. +2 min"). Someone standing at a locked door wants a way around it, not another decision, and the time notice still tells them what the detour costs.
 
-**Things that tested well and stay:**
+#### Change 7: Clearer Indoor Navigation
 
-| Task | Result | Kept as |
-|---|---|---|
-| 3: Identify buildings and floors | 4/4, 0 clicks | Steps name the building and `floorLabel`, such as "GG Brown Laboratory floor 1" |
-| 9: Start the recommended route | 4/4 | Go on the Route sheet |
-| 11: Identify last confirmed location | 4/4 | "Last confirmed" line on the indoor step card |
-| 14: Correct current location | 4/4 | "I'm somewhere else", with rooms and doors |
-| 15: Confirm arrival | 4/4 | "I've arrived" on the last step |
+<img width="260" alt="Before: route schematic diagram" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-7-before.png?raw=true" /> <img width="260" alt="After: the route drawn on the real floor plan with a last-confirmed checkpoint" src="https://github.com/lei-json/a2b/blob/master/docs/wiki/ui/change-7-after.png?raw=true" />
 
-**Where this proposal differs from the deck:**
+Questionnaire answers showed participants didn't understand how the app knew their indoor position. The tested design drew an abstract schematic of the route. We replaced it with the real floor plans, drawn by [`MapCanvas`](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/MapCanvas.swift#L79), so the route can be matched against the hallways the student sees. Indoors, the panel now states ["Last confirmed: near 1370"](https://github.com/lei-json/a2b/blob/5be869fcab486de590e192cacd08f57ad4f4a7f0/app/A2B/A2B/NavigateScreen.swift#L137) and the map marks that checkpoint instead of a live dot. Each step's button names the room the user should be near, so the way the app tracks progress indoors (the user confirms landmarks) is visible in the interface itself.
 
-- **Detour preview (Change 6):** the deck shows the detour and its added time before the user confirms it. The app switches at once and shows the change in time as a notice, because rerouting now runs synchronously and Task 13 was already twice the expected clicks. That keeps a report at three taps (Something wrong?, Path blocked, the step), under the 4 clicks expected for Task 13, and still shows the new time.
-- **"Help" label:** slide 15 renames "More" to "Help", and the later Change 3 slide uses "Something wrong?". The app follows the later slide, which describes the reason the user is looking for it.
-- **Resume after reopening (Task 10, 4/4):** the usability result came from a controlled recording (section 13). The app now implements NAV-2 trip restore; see the implementation notes in the architecture wiki.
-- **Typed preferences (Tasks 6–7):** the deck's text-editing fix was Figma-only in the prototype; the app now implements the typed preference field described above.
+### Lessons Learned
 
-## Decided
-
-- **Design source:** the Figma board, with the values in section 14 copied here.
-- **"Next:" line:** outdoor steps show "Next: Turn left". There's no distance to the turn, and noisy GPS can still rush or skip a step.
-- **Main video:** planned as live GPS, with replay as the fallback. The team films it together after the app is ready, and the video can be finished later than the app.
-- **Main start:** (276335, 4685821), replacing the east start.
-- **Video length:** 7 minutes at most.
-- **Stay Indoors clip:** the video gets a short extra clip, using the trip in section 8. It needs no walking and no app work beyond `--start`.
-- **NAV-6 outdoor rule:** covered by a short clip with GG Brown Laboratory as a building destination.
-- **"Different door":** built in the app, as part of "I'm somewhere else".
-- **Deadline:** one week, so keep the app simple.
-- **Ownership:** not assigned for now.
+Four principles came out of the test and guided the final design. **Prefer direct interactions:** edit text where it is rather than through a separate "Edit" step. **Name accessibility plainly:** "Wheelchair accessible" is understood where "Step-free" is not, and a route that isn't accessible should say so. **One control per job:** duplicate buttons with different menus cost more than they save. **Put critical actions in plain sight:** "End trip" and "Something wrong?" are on the main screen because a student who needs them is usually in a hurry.
