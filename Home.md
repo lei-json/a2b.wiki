@@ -8,3 +8,4 @@
 * [View UI/UX](View_UI_UX)
 * [AGENTS.md and Honor Code and Peer-Review Pledge](AGENTS)
 * [Code Review](Code-Review)
+* [Whole Project Video](Whole-Project-Video)
