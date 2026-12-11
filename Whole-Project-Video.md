@@ -1,7 +1,3 @@
-# Whole Project Video
-
-[![Whole Project Video](https://img.youtube.com/vi/bDFCRqhFKJY/hqdefault.jpg)](https://youtu.be/bDFCRqhFKJY)
-
 ▶️ **Watch on YouTube:** https://youtu.be/bDFCRqhFKJY
 
 ## What the video covers
