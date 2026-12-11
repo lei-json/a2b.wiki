@@ -7,5 +7,5 @@
 * [Project Architecture and Features](Project_Architecture_and_Features)
 * [View UI/UX](View_UI_UX)
 * [AGENTS.md and Honor Code and Peer-Review Pledge](AGENTS)
-* [Code Review](Code-Review)
 * [Whole Project Video](Whole-Project-Video)
+* [Code Review](Code-Review)
